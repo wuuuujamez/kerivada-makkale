@@ -7,9 +7,12 @@ import {
   ExternalLink,
   LogOut,
   Music,
+  Pause,
   Play,
   Radio,
   Search,
+  SkipBack,
+  SkipForward,
   Trash2,
   Volume2,
   VolumeX,
@@ -22,6 +25,9 @@ import {
   getSavedSpotifyAuth,
   getSavedSpotifyClientId,
   getSpotifyRedirectUri,
+  getValidSpotifyToken,
+  hasStreamingScope,
+  playSpotifyUriOnDevice,
   searchSpotifyCatalog,
   SpotifySearchTrack,
   startSpotifyOAuth,
@@ -32,7 +38,27 @@ declare global {
   interface Window {
     onSpotifyIframeApiReady?: (IFrameAPI: any) => void;
     SpotifyIframeApi?: any;
+    onSpotifyWebPlaybackSDKReady?: () => void;
+    Spotify?: any;
   }
+}
+
+let spotifySdkPromise: Promise<any> | null = null;
+function loadSpotifyWebPlaybackSdk(): Promise<any> {
+  if (window.Spotify?.Player) return Promise.resolve(window.Spotify);
+  if (spotifySdkPromise) return spotifySdkPromise;
+  spotifySdkPromise = new Promise((resolve) => {
+    const prev = window.onSpotifyWebPlaybackSDKReady;
+    window.onSpotifyWebPlaybackSDKReady = () => {
+      prev?.();
+      resolve(window.Spotify);
+    };
+    const script = document.createElement('script');
+    script.src = 'https://sdk.scdn.co/spotify-player.js';
+    script.async = true;
+    document.head.appendChild(script);
+  });
+  return spotifySdkPromise;
 }
 
 let spotifyIframeApiPromise: Promise<any> | null = null;
@@ -104,6 +130,21 @@ export default function SpotifySpace({
   const [searchResults, setSearchResults] = useState<SpotifySearchTrack[]>([]);
   const [playlists, setPlaylists] = useState<SpotifySearchTrack[]>([]);
 
+  // Spotify Web Playback SDK (full-track playback for connected Premium accounts)
+  const [sdkDeviceId, setSdkDeviceId] = useState<string | null>(null);
+  const [sdkReady, setSdkReady] = useState(false);
+  const [sdkError, setSdkError] = useState('');
+  const [sdkTrack, setSdkTrack] = useState<{
+    name: string;
+    artists: string;
+    albumArt: string;
+    isPlaying: boolean;
+    positionMs: number;
+    durationMs: number;
+  } | null>(null);
+  const sdkPlayerRef = useRef<any>(null);
+  const lastSdkLoadedUriRef = useRef<string>('');
+
   const embedMountRef = useRef<HTMLDivElement>(null);
   const embedControllerRef = useRef<any>(null);
   const suppressPlaybackEmitRef = useRef(false);
@@ -151,6 +192,147 @@ export default function SpotifySpace({
   // Initialize Spotify Embed IFrame API controller for room-wide play/pause/seek sync
   const hasEmbed = Boolean(spotifyState.embedUrl && spotifyState.kind && spotifyState.spotifyId);
   const spotifyUri = hasEmbed ? `spotify:${spotifyState.kind}:${spotifyState.spotifyId}` : '';
+  const canUseSdk = Boolean(auth && hasStreamingScope(auth) && !sdkError);
+  const usingSdk = Boolean(canUseSdk && sdkReady && sdkDeviceId);
+
+  // Initialize Spotify Web Playback SDK when user is connected with streaming scope
+  useEffect(() => {
+    if (!auth || !hasStreamingScope(auth)) {
+      setSdkReady(false);
+      setSdkDeviceId(null);
+      setSdkTrack(null);
+      setSdkError('');
+      if (sdkPlayerRef.current) {
+        try {
+          sdkPlayerRef.current.disconnect?.();
+        } catch {}
+        sdkPlayerRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setSdkError('');
+
+    loadSpotifyWebPlaybackSdk().then((SpotifyNS) => {
+      if (cancelled || !SpotifyNS?.Player) return;
+
+      const player = new SpotifyNS.Player({
+        name: 'കേറിവാട മക്കളെ • Watch Party',
+        getOAuthToken: async (cb: (token: string) => void) => {
+          const token = await getValidSpotifyToken();
+          if (token) cb(token);
+        },
+        volume: deafened || musicMuted ? 0 : musicVolume,
+      });
+
+      player.addListener('ready', ({ device_id }: { device_id: string }) => {
+        if (cancelled) return;
+        setSdkDeviceId(device_id);
+        setSdkReady(true);
+        setSdkError('');
+      });
+
+      player.addListener('not_ready', () => {
+        if (cancelled) return;
+        setSdkReady(false);
+      });
+
+      player.addListener('initialization_error', ({ message }: { message: string }) => {
+        if (!cancelled) setSdkError(message || 'Spotify player failed to initialize.');
+      });
+
+      player.addListener('authentication_error', ({ message }: { message: string }) => {
+        if (!cancelled) setSdkError(message || 'Spotify authentication expired. Please reconnect.');
+      });
+
+      player.addListener('account_error', ({ message }: { message: string }) => {
+        if (!cancelled) {
+          setSdkError(
+            message ||
+              'Full in-app playback requires Spotify Premium. Use "Share Audio" from an open.spotify.com tab or the Preview below.'
+          );
+        }
+      });
+
+      player.addListener('player_state_changed', (state: any) => {
+        if (cancelled || !state) return;
+        const current = state.track_window?.current_track;
+        const isPlaying = !state.paused;
+        setSdkTrack(
+          current
+            ? {
+                name: current.name || 'Spotify Track',
+                artists: (current.artists || []).map((a: any) => a.name).join(', '),
+                albumArt: current.album?.images?.[0]?.url || '',
+                isPlaying,
+                positionMs: state.position || 0,
+                durationMs: state.duration || current.duration_ms || 0,
+              }
+            : null
+        );
+        if (!suppressPlaybackEmitRef.current && isPlaying !== lastPlaybackRef.current.isPlaying) {
+          lastPlaybackRef.current = { isPlaying };
+          onSpotifyPlaybackRef.current({
+            isPlaying,
+            position: Number(state.position || 0) / 1000,
+          });
+        }
+      });
+
+      sdkPlayerRef.current = player;
+      player.connect();
+    });
+
+    return () => {
+      cancelled = true;
+      if (sdkPlayerRef.current) {
+        try {
+          sdkPlayerRef.current.disconnect?.();
+        } catch {}
+        sdkPlayerRef.current = null;
+      }
+      setSdkReady(false);
+      setSdkDeviceId(null);
+    };
+  }, [auth?.user?.id, auth?.scopes]);
+
+  // Smoothly advance SDK progress bar while playing
+  useEffect(() => {
+    if (!usingSdk || !sdkTrack?.isPlaying) return;
+    const timer = setInterval(() => {
+      setSdkTrack((prev) =>
+        prev && prev.isPlaying
+          ? { ...prev, positionMs: Math.min(prev.durationMs, prev.positionMs + 1000) }
+          : prev
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [usingSdk, sdkTrack?.isPlaying]);
+
+  // Sync volume & mute/deafen to Web Playback SDK
+  useEffect(() => {
+    const player = sdkPlayerRef.current;
+    if (!player || !usingSdk) return;
+    const targetVol = deafened || musicMuted ? 0 : Math.max(0, Math.min(1, musicVolume));
+    player.setVolume?.(targetVol).catch?.(() => {});
+  }, [musicVolume, musicMuted, deafened, usingSdk]);
+
+  // Play linked Spotify URI on the user's connected Web Playback SDK device
+  useEffect(() => {
+    if (!usingSdk || !sdkDeviceId || !spotifyUri) {
+      if (!spotifyUri) lastSdkLoadedUriRef.current = '';
+      return;
+    }
+    if (lastSdkLoadedUriRef.current === spotifyUri) return;
+    lastSdkLoadedUriRef.current = spotifyUri;
+
+    playSpotifyUriOnDevice(sdkDeviceId, spotifyUri, spotifyState.kind).then((res) => {
+      if (!res.ok && res.error) {
+        setError(res.error);
+      }
+    });
+  }, [usingSdk, sdkDeviceId, spotifyUri, spotifyState.kind]);
 
   const iframeHeight =
     spotifyState.kind === 'track' || spotifyState.kind === 'episode'
@@ -160,7 +342,7 @@ export default function SpotifySpace({
         : 152;
 
   useEffect(() => {
-    if (!spotifyUri || !embedMountRef.current) {
+    if (!spotifyUri || !embedMountRef.current || usingSdk) {
       if (embedControllerRef.current) {
         try {
           embedControllerRef.current.destroy?.();
@@ -220,29 +402,33 @@ export default function SpotifySpace({
     return () => {
       cancelled = true;
     };
-  }, [spotifyUri]);
+  }, [spotifyUri, usingSdk]);
 
-  // Pause Spotify embed only when user explicitly mutes or deafens
+  // Pause Spotify playback only when user explicitly mutes or deafens
   useEffect(() => {
-    const controller = embedControllerRef.current;
-    if (!controller || !hasEmbed) return;
+    if (!hasEmbed) return;
     if (deafened || musicMuted || musicVolume === 0) {
       suppressPlaybackEmitRef.current = true;
       lastPlaybackRef.current = { isPlaying: false };
       try {
-        controller.pause?.();
+        if (usingSdk) {
+          sdkPlayerRef.current?.pause?.();
+        } else {
+          embedControllerRef.current?.pause?.();
+        }
       } catch {}
       const t = setTimeout(() => {
         suppressPlaybackEmitRef.current = false;
       }, 350);
       return () => clearTimeout(t);
     }
-  }, [deafened, musicMuted, musicVolume, hasEmbed]);
+  }, [deafened, musicMuted, musicVolume, hasEmbed, usingSdk]);
 
   // Sync incoming remote Spotify play/pause state without seeking/restarting
   useEffect(() => {
-    const controller = embedControllerRef.current;
-    if (!controller || !hasEmbed) return;
+    if (!hasEmbed) return;
+    if (!usingSdk && !embedControllerRef.current) return;
+    if (usingSdk && !sdkPlayerRef.current) return;
     if (deafened || musicMuted || musicVolume === 0) return;
 
     const desiredPlaying = Boolean(spotifyState.isPlaying);
@@ -253,17 +439,25 @@ export default function SpotifySpace({
     lastPlaybackRef.current = { isPlaying: desiredPlaying };
     suppressPlaybackEmitRef.current = true;
     try {
-      if (desiredPlaying) {
-        controller.play?.();
+      if (usingSdk) {
+        if (desiredPlaying) {
+          sdkPlayerRef.current?.resume?.();
+        } else {
+          sdkPlayerRef.current?.pause?.();
+        }
       } else {
-        controller.pause?.();
+        if (desiredPlaying) {
+          embedControllerRef.current?.play?.();
+        } else {
+          embedControllerRef.current?.pause?.();
+        }
       }
     } catch {}
     const t = setTimeout(() => {
       suppressPlaybackEmitRef.current = false;
     }, 450);
     return () => clearTimeout(t);
-  }, [spotifyState.isPlaying, spotifyState.updatedAt, hasEmbed]);
+  }, [spotifyState.isPlaying, spotifyState.updatedAt, hasEmbed, usingSdk]);
 
   if (!open && !hasEmbed && !musicAudioShare.active) {
     return null;
@@ -704,8 +898,116 @@ export default function SpotifySpace({
         </div>
       )}
 
-      {/* Embedded Spotify Player (controlled via Spotify IFrame API for play/pause/seek sync) */}
-      {hasEmbed && (
+      {auth && !hasStreamingScope(auth) && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1DB954]/30 bg-[#1DB954]/10 px-3 py-2 text-xs text-[#dbdee1]">
+          <span>Reconnect your Spotify account once to enable full-song playback instead of 30s previews.</span>
+          <button
+            type="button"
+            onClick={handleConnectSpotify}
+            className="rounded-lg bg-[#1DB954] px-3 py-1 font-bold text-slate-950 transition hover:bg-[#1ed760]"
+          >
+            Reconnect for Full Playback
+          </button>
+        </div>
+      )}
+
+      {sdkError && (
+        <div className="mt-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          {sdkError}
+        </div>
+      )}
+
+      {/* Full Account Playback UI (Spotify Web Playback SDK) */}
+      {hasEmbed && usingSdk && (
+        <div className="mt-3 rounded-xl border border-[#1DB954]/30 bg-[#1e1f22] p-3.5">
+          <div className="flex flex-wrap items-center gap-3">
+            {sdkTrack?.albumArt ? (
+              <img
+                src={sdkTrack.albumArt}
+                alt={sdkTrack.name}
+                className="h-14 w-14 shrink-0 rounded-lg object-cover shadow-md"
+              />
+            ) : (
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-[#1DB954]/15 text-[#1DB954]">
+                <Music className="h-6 w-6" />
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="rounded bg-[#1DB954]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#1DB954]">
+                  Full Playback
+                </span>
+                <span className="truncate text-[11px] text-[#949ba4]">
+                  {auth?.user?.display_name}
+                </span>
+              </div>
+              <div className="mt-0.5 truncate text-sm font-bold text-white">
+                {sdkTrack?.name || 'Starting full playback...'}
+              </div>
+              <div className="truncate text-xs text-[#b5bac1]">
+                {sdkTrack?.artists || 'Connected to your Spotify account'}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => sdkPlayerRef.current?.previousTrack?.()}
+                className="rounded-lg bg-[#2b2d31] p-2 text-[#dbdee1] transition hover:bg-white/10 hover:text-white"
+                title="Previous track"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => sdkPlayerRef.current?.togglePlay?.()}
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1DB954] text-slate-950 transition hover:bg-[#1ed760]"
+                title={sdkTrack?.isPlaying ? 'Pause' : 'Play'}
+              >
+                {sdkTrack?.isPlaying ? (
+                  <Pause className="h-4 w-4 fill-current" />
+                ) : (
+                  <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => sdkPlayerRef.current?.nextTrack?.()}
+                className="rounded-lg bg-[#2b2d31] p-2 text-[#dbdee1] transition hover:bg-white/10 hover:text-white"
+                title="Next track"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {sdkTrack && sdkTrack.durationMs > 0 && (
+            <div className="mt-3 flex items-center gap-2 text-[10px] text-[#949ba4]">
+              <span className="font-mono-code w-9 text-right">
+                {Math.floor(sdkTrack.positionMs / 60000)}:
+                {String(Math.floor((sdkTrack.positionMs % 60000) / 1000)).padStart(2, '0')}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={sdkTrack.durationMs}
+                value={sdkTrack.positionMs}
+                onChange={(e) => sdkPlayerRef.current?.seek?.(Number(e.target.value))}
+                className="h-1 flex-1 cursor-pointer accent-[#1DB954]"
+                aria-label="Seek Spotify track"
+              />
+              <span className="font-mono-code w-9">
+                {Math.floor(sdkTrack.durationMs / 60000)}:
+                {String(Math.floor((sdkTrack.durationMs % 60000) / 1000)).padStart(2, '0')}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Embedded Spotify Player fallback when not connected with Web Playback SDK */}
+      {hasEmbed && !usingSdk && (
         <div className="mt-3 overflow-hidden rounded-xl border border-black/30 bg-black">
           <div ref={embedMountRef} style={{ height: iframeHeight }} className="w-full" />
         </div>

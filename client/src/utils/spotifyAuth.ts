@@ -11,12 +11,21 @@ export interface SpotifyUserProfile {
   images?: Array<{ url: string }>;
 }
 
+export const SPOTIFY_SCOPES =
+  'streaming user-read-private user-read-email user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative';
+
 export interface StoredSpotifyAuth {
   accessToken: string;
   refreshToken?: string;
   expiresAt: number;
   clientId: string;
+  scopes?: string;
   user: SpotifyUserProfile;
+}
+
+export function hasStreamingScope(auth: StoredSpotifyAuth | null): boolean {
+  if (!auth?.scopes) return false;
+  return auth.scopes.split(/\s+/).includes('streaming');
 }
 
 export interface SpotifySearchTrack {
@@ -102,7 +111,7 @@ export async function startSpotifyOAuth(clientId: string, returnPath: string): P
     redirect_uri: getSpotifyRedirectUri(),
     code_challenge_method: 'S256',
     code_challenge: challenge,
-    scope: 'user-read-private user-read-email playlist-read-private playlist-read-collaborative',
+    scope: SPOTIFY_SCOPES,
     show_dialog: 'true',
   });
 
@@ -150,6 +159,7 @@ export async function completeSpotifyOAuth(code: string): Promise<string> {
     refreshToken: tokenData.refresh_token,
     expiresAt: Date.now() + (Number(tokenData.expires_in) || 3600) * 1000 - 60_000,
     clientId,
+    scopes: tokenData.scope || SPOTIFY_SCOPES,
     user,
   };
   localStorage.setItem(SPOTIFY_AUTH_KEY, JSON.stringify(stored));
@@ -248,4 +258,41 @@ export async function fetchUserPlaylists(): Promise<SpotifySearchTrack[]> {
     url: p.external_urls?.spotify || `https://open.spotify.com/playlist/${p.id}`,
     kind: 'playlist' as const,
   }));
+}
+
+export async function playSpotifyUriOnDevice(
+  deviceId: string,
+  uri: string,
+  kind?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const token = await getValidSpotifyToken();
+  if (!token) return { ok: false, error: 'Spotify session expired. Please reconnect.' };
+
+  const body =
+    kind === 'track' || kind === 'episode'
+      ? { uris: [uri] }
+      : { context_uri: uri };
+
+  const res = await fetch(
+    `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(deviceId)}`,
+    {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    }
+  );
+
+  if (res.status === 204 || res.ok) {
+    return { ok: true };
+  }
+
+  let message = 'Unable to start full playback on this Spotify device.';
+  try {
+    const err = await res.json();
+    if (err?.error?.message) message = err.error.message;
+  } catch {}
+  return { ok: false, error: message };
 }
