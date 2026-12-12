@@ -77,9 +77,17 @@ function VideoTile({
       }
     };
 
+    const handleVisibility = () => {
+      if (audioRef.current && audioRef.current.paused && stream.getAudioTracks().length > 0) {
+        audioRef.current.play().catch(() => {});
+      }
+    };
+
     stream.addEventListener('addtrack', handleAddTrack);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       stream.removeEventListener('addtrack', handleAddTrack);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [stream, isSelf, participant.micOn]);
 

@@ -19,6 +19,7 @@ export interface NoiseSuppressionPipeline {
   processedStream: MediaStream;
   setEnabled: (enabled: boolean) => void;
   setMuted: (muted: boolean) => void;
+  resume: () => void;
   destroy: () => void;
   isAiActive: boolean;
 }
@@ -33,6 +34,7 @@ export async function createNoiseSuppressionPipeline(
       processedStream: rawStream,
       setEnabled: () => {},
       setMuted: () => {},
+      resume: () => {},
       destroy: () => {},
       isAiActive: false,
     };
@@ -48,6 +50,7 @@ export async function createNoiseSuppressionPipeline(
           t.enabled = !muted;
         });
       },
+      resume: () => {},
       destroy: () => {},
       isAiActive: false,
     };
@@ -94,6 +97,14 @@ export async function createNoiseSuppressionPipeline(
     ];
     const processedStream = new MediaStream(processedTracks);
 
+    const handleVisibilityOrState = () => {
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    };
+    ctx.addEventListener('statechange', handleVisibilityOrState);
+    document.addEventListener('visibilitychange', handleVisibilityOrState);
+
     return {
       processedStream,
       isAiActive: true,
@@ -111,7 +122,12 @@ export async function createNoiseSuppressionPipeline(
           t.enabled = !muted;
         });
       },
+      resume: handleVisibilityOrState,
       destroy: () => {
+        document.removeEventListener('visibilitychange', handleVisibilityOrState);
+        try {
+          ctx?.removeEventListener('statechange', handleVisibilityOrState);
+        } catch {}
         try {
           rnnoiseNode?.destroy();
         } catch {}
@@ -138,6 +154,7 @@ export async function createNoiseSuppressionPipeline(
           t.enabled = !muted;
         });
       },
+      resume: () => {},
       destroy: () => {},
     };
   }

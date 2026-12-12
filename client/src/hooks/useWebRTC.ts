@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Socket } from 'socket.io-client';
 import { Participant, ScreenShareState } from '../types/watchParty';
 import { createNoiseSuppressionPipeline, NoiseSuppressionPipeline } from '../utils/noiseSuppression';
+import { updateBackgroundMediaSession } from '../utils/backgroundAudio';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -919,6 +920,31 @@ export function useWebRTC({
       }
     }
   }, [socket, onSystemToast, stopMusicAudioShare, renegotiateAllPeers]);
+
+  // Keep audio & mic alive in mobile background via MediaSession + visibility resume
+  useEffect(() => {
+    updateBackgroundMediaSession({
+      active: inCall,
+      roomName: roomId,
+      micOn,
+      onToggleMic: toggleMic,
+    });
+
+    const handleVisibility = () => {
+      noisePipelineRef.current?.resume();
+      if (document.visibilityState === 'visible' && socket && !socket.connected) {
+        socket.connect();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (!inCall) {
+        updateBackgroundMediaSession({ active: false, roomName: roomId, micOn: false });
+      }
+    };
+  }, [inCall, micOn, roomId, socket, toggleMic]);
 
   // Cleanup all streams & connections on unmount
   useEffect(() => {

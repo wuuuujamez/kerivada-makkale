@@ -237,6 +237,7 @@ export default function VideoPlayerStage({
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
@@ -384,9 +385,10 @@ export default function VideoPlayerStage({
     return () => clearTimeout(t);
   }, [mediaState.isPlaying, mediaState.currentTime, mediaState.updatedAt, mediaState.url, mediaState.sourceType]);
 
-  // Volume sync on HTML5 video & YouTube
+  // Volume sync on HTML5 video, YouTube, and supported iframe embeds
   useEffect(() => {
     const effectiveMuted = muted || deafened;
+    const effectiveVol = effectiveMuted ? 0 : volume;
     if (videoRef.current) {
       videoRef.current.volume = volume;
       videoRef.current.muted = effectiveMuted;
@@ -395,6 +397,16 @@ export default function VideoPlayerStage({
       ytPlayerRef.current.setVolume(Math.round(volume * 100));
       if (effectiveMuted) ytPlayerRef.current.mute();
       else ytPlayerRef.current.unMute();
+    }
+    if (iframeRef.current?.contentWindow) {
+      const win = iframeRef.current.contentWindow;
+      const pct = Math.round(effectiveVol * 100);
+      try {
+        win.postMessage(JSON.stringify({ method: 'setVolume', value: effectiveVol }), '*');
+        win.postMessage(JSON.stringify({ event: 'command', func: effectiveMuted ? 'mute' : 'unMute', args: [] }), '*');
+        win.postMessage(JSON.stringify({ event: 'command', func: 'setVolume', args: [pct] }), '*');
+        win.postMessage({ type: 'setVolume', volume: effectiveVol, muted: effectiveMuted }, '*');
+      } catch {}
     }
   }, [volume, muted, deafened]);
 
@@ -1128,6 +1140,7 @@ export default function VideoPlayerStage({
           /* CASE 6: Vimeo / Twitch / Generic Embeddable Iframe */
           <div className="relative flex h-full w-full flex-col bg-black">
             <iframe
+              ref={iframeRef}
               key={`${mediaState.embedUrl}-${adBlockerEnabled ? 'sb' : 'raw'}`}
               src={mediaState.sourceType === 'twitch' ? twitchEmbedSrc : mediaState.embedUrl}
               title={mediaState.title || 'Embedded Stream'}
@@ -1157,6 +1170,40 @@ export default function VideoPlayerStage({
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                {/* Inline Volume Adjustor for Embedded Stream */}
+                <div className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => setMuted((m) => !m)}
+                    className="rounded p-0.5 text-slate-200 hover:bg-white/10"
+                    title={muted || deafened ? 'Unmute stream' : 'Mute stream'}
+                  >
+                    {muted || volume === 0 || deafened ? (
+                      <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={muted || deafened ? 0 : volume}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setVolume(v);
+                      if (v > 0 && muted) setMuted(false);
+                    }}
+                    className="h-1 w-16 cursor-pointer accent-emerald-400 sm:w-20"
+                    aria-label="Adjust embedded stream volume"
+                    title="Adjust stream volume (for custom cross-origin sites, also use the player speaker icon or Share Screen)"
+                  />
+                  <span className="font-mono-code w-7 text-right text-[10px] font-semibold text-slate-200">
+                    {muted || deafened ? '0%' : `${Math.round(volume * 100)}%`}
+                  </span>
+                </div>
+
                 {canShareScreen && (
                   <button
                     type="button"

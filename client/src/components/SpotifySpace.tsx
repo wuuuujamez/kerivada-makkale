@@ -107,10 +107,11 @@ export default function SpotifySpace({
   const embedMountRef = useRef<HTMLDivElement>(null);
   const embedControllerRef = useRef<any>(null);
   const suppressPlaybackEmitRef = useRef(false);
-  const lastPlaybackRef = useRef<{ isPlaying: boolean; position: number }>({
+  const lastPlaybackRef = useRef<{ isPlaying: boolean }>({
     isPlaying: false,
-    position: 0,
   });
+  const onSpotifyPlaybackRef = useRef(onSpotifyPlayback);
+  onSpotifyPlaybackRef.current = onSpotifyPlayback;
   const remoteMusicAudioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
@@ -207,10 +208,9 @@ export default function SpotifySpace({
             if (!data) return;
             const isPlaying = !data.isPaused;
             const position = Number(data.position || 0) / 1000;
-            const prev = lastPlaybackRef.current;
-            if (isPlaying !== prev.isPlaying || Math.abs(position - prev.position) > 2.5) {
-              lastPlaybackRef.current = { isPlaying, position };
-              onSpotifyPlayback({ isPlaying, position });
+            if (isPlaying !== lastPlaybackRef.current.isPlaying) {
+              lastPlaybackRef.current = { isPlaying };
+              onSpotifyPlaybackRef.current({ isPlaying, position });
             }
           });
         }
@@ -222,36 +222,37 @@ export default function SpotifySpace({
     };
   }, [spotifyUri]);
 
-  // Sync incoming remote Spotify playback updates
+  // Pause Spotify embed only when user explicitly mutes or deafens
   useEffect(() => {
     const controller = embedControllerRef.current;
     if (!controller || !hasEmbed) return;
     if (deafened || musicMuted || musicVolume === 0) {
       suppressPlaybackEmitRef.current = true;
+      lastPlaybackRef.current = { isPlaying: false };
       try {
         controller.pause?.();
       } catch {}
-      setTimeout(() => {
+      const t = setTimeout(() => {
         suppressPlaybackEmitRef.current = false;
       }, 350);
-      return;
+      return () => clearTimeout(t);
     }
+  }, [deafened, musicMuted, musicVolume, hasEmbed]);
+
+  // Sync incoming remote Spotify play/pause state without seeking/restarting
+  useEffect(() => {
+    const controller = embedControllerRef.current;
+    if (!controller || !hasEmbed) return;
+    if (deafened || musicMuted || musicVolume === 0) return;
 
     const desiredPlaying = Boolean(spotifyState.isPlaying);
-    const desiredPos = Number(spotifyState.position || 0);
-    if (
-      desiredPlaying === lastPlaybackRef.current.isPlaying &&
-      Math.abs(desiredPos - lastPlaybackRef.current.position) < 2.5
-    ) {
+    if (desiredPlaying === lastPlaybackRef.current.isPlaying) {
       return;
     }
 
-    lastPlaybackRef.current = { isPlaying: desiredPlaying, position: desiredPos };
+    lastPlaybackRef.current = { isPlaying: desiredPlaying };
     suppressPlaybackEmitRef.current = true;
     try {
-      if (desiredPos > 0) {
-        controller.seek?.(Math.floor(desiredPos));
-      }
       if (desiredPlaying) {
         controller.play?.();
       } else {
@@ -262,7 +263,7 @@ export default function SpotifySpace({
       suppressPlaybackEmitRef.current = false;
     }, 450);
     return () => clearTimeout(t);
-  }, [spotifyState.isPlaying, spotifyState.position, spotifyState.updatedAt, deafened, musicMuted, musicVolume, hasEmbed]);
+  }, [spotifyState.isPlaying, spotifyState.updatedAt, hasEmbed]);
 
   if (!open && !hasEmbed && !musicAudioShare.active) {
     return null;
