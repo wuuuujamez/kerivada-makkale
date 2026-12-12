@@ -187,7 +187,15 @@ export class RoomManager {
         kind: '',
         spotifyId: '',
         loadedBy: '',
+        isPlaying: false,
+        position: 0,
         updatedAt: now,
+      },
+      musicAudioShare: {
+        active: false,
+        sharerId: null,
+        sharerName: null,
+        sharerSocketId: null,
       },
       messages: [
         {
@@ -291,6 +299,7 @@ export class RoomManager {
       },
       screenShare: { ...room.screenShare },
       spotifyState: { ...room.spotifyState },
+      musicAudioShare: { ...room.musicAudioShare },
       messages: room.messages.slice(-150),
       serverTime: now,
     };

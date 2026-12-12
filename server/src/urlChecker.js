@@ -24,6 +24,56 @@ const BLOCKED_DOMAINS = [
   { host: 'apple.com', label: 'Apple TV+' },
 ];
 
+const AD_TRACKER_DOMAINS = [
+  'doubleclick.net',
+  'googlesyndication.com',
+  'googleadservices.com',
+  'adnxs.com',
+  'popads.net',
+  'popcash.net',
+  'propellerads.com',
+  'exoclick.com',
+  'juicyads.com',
+  'adsterra.com',
+  'hilltopads.net',
+  'mgid.com',
+  'taboola.com',
+  'outbrain.com',
+  'pubmatic.com',
+  'openx.net',
+  'rubiconproject.com',
+  'clickadu.com',
+  'trafficjunky.com',
+  'admaven.com',
+  'monetag.com',
+];
+
+const TRACKING_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'fbclid',
+  'gclid',
+  'yclid',
+  'mc_cid',
+  'mc_eid',
+  'ref_src',
+  'clickid',
+];
+
+function stripTrackingParams(urlObj) {
+  for (const key of TRACKING_PARAMS) {
+    urlObj.searchParams.delete(key);
+  }
+}
+
+function isAdDomain(hostname) {
+  const lower = hostname.toLowerCase();
+  return AD_TRACKER_DOMAINS.some((d) => lower === d || lower.endsWith(`.${d}`));
+}
+
 function isPrivateHostname(hostname) {
   const lower = hostname.toLowerCase();
   if (
@@ -158,6 +208,19 @@ export async function analyzeStreamUrl(rawUrl) {
   }
 
   const hostname = urlObj.hostname;
+  stripTrackingParams(urlObj);
+
+  if (isAdDomain(hostname)) {
+    return {
+      embeddable: false,
+      sourceType: 'blocked',
+      normalizedUrl: urlObj.toString(),
+      embedUrl: '',
+      hostname,
+      title: hostname,
+      reason: `Blocked by Ad Blocker: ${hostname} is a known ad/popup network.`,
+    };
+  }
 
   // 1. Direct video or HLS
   const directType = classifyDirectMedia(urlObj);
@@ -179,7 +242,7 @@ export async function analyzeStreamUrl(rawUrl) {
       embeddable: true,
       sourceType: 'youtube',
       normalizedUrl: urlObj.toString(),
-      embedUrl: `https://www.youtube.com/embed/${ytId}`,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}`,
       videoId: ytId,
       hostname,
       title: `YouTube Video (${ytId})`,

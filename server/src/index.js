@@ -496,9 +496,12 @@ io.on('connection', (socket) => {
     room.spotifyState = {
       ...parsed,
       loadedBy: actor.name,
+      isPlaying: false,
+      position: 0,
       updatedAt: now,
     };
     room.lastActivityAt = now;
+    roomManager.scheduleSave();
 
     io.to(room.id).emit('spotify-updated', { spotifyState: room.spotifyState });
 
@@ -509,6 +512,69 @@ io.on('connection', (socket) => {
     io.to(room.id).emit('chat-message', sysMsg);
 
     ack?.({ ok: true, spotifyState: room.spotifyState });
+  });
+
+  socket.on('spotify-playback', ({ isPlaying, position }) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room || !room.spotifyState?.embedUrl) return;
+
+    const now = Date.now();
+    if (typeof isPlaying === 'boolean') room.spotifyState.isPlaying = isPlaying;
+    if (Number.isFinite(position) && position >= 0) room.spotifyState.position = position;
+    room.spotifyState.updatedAt = now;
+
+    socket.to(room.id).emit('spotify-playback-synced', {
+      spotifyState: { ...room.spotifyState },
+    });
+  });
+
+  socket.on('music-audio-start', (_payload, ack) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room) return;
+    const actor = room.participants.get(activeUserId);
+    if (!actor) return;
+
+    if (room.musicAudioShare?.active && room.musicAudioShare.sharerId && room.musicAudioShare.sharerId !== actor.id) {
+      const prev = room.participants.get(room.musicAudioShare.sharerId);
+      if (prev) {
+        io.to(prev.socketId).emit('force-stop-music-audio');
+      }
+    }
+
+    room.musicAudioShare = {
+      active: true,
+      sharerId: actor.id,
+      sharerName: actor.name,
+      sharerSocketId: socket.id,
+    };
+    io.to(room.id).emit('music-audio-started', { musicAudioShare: { ...room.musicAudioShare } });
+
+    const sysMsg = roomManager.addMessage(room, {
+      type: 'system',
+      text: `${actor.name} is broadcasting Spotify / music audio to the room.`,
+    });
+    io.to(room.id).emit('chat-message', sysMsg);
+    ack?.({ ok: true });
+  });
+
+  socket.on('music-audio-stop', () => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room || !room.musicAudioShare?.active) return;
+    const actor = room.participants.get(activeUserId);
+    if (!actor) return;
+    if (room.musicAudioShare.sharerId !== actor.id && !actor.isHost) return;
+
+    const prevId = room.musicAudioShare.sharerId;
+    if (prevId && prevId !== actor.id) {
+      const prev = room.participants.get(prevId);
+      if (prev) io.to(prev.socketId).emit('force-stop-music-audio');
+    }
+
+    room.musicAudioShare = { active: false, sharerId: null, sharerName: null, sharerSocketId: null };
+    io.to(room.id).emit('music-audio-stopped');
   });
 
   socket.on('playback-control', ({ action, currentTime, isPlaying, playbackRate }) => {

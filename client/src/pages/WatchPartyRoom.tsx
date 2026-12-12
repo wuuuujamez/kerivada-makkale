@@ -23,6 +23,7 @@ import {
   LiveReaction,
   LocalAudioPref,
   MediaState,
+  MusicAudioShareState,
   Participant,
   RoomState,
   RoomSummary,
@@ -87,7 +88,16 @@ const DEFAULT_SPOTIFY: SpotifyState = {
   kind: '',
   spotifyId: '',
   loadedBy: '',
+  isPlaying: false,
+  position: 0,
   updatedAt: 0,
+};
+
+const DEFAULT_MUSIC_SHARE: MusicAudioShareState = {
+  active: false,
+  sharerId: null,
+  sharerName: null,
+  sharerSocketId: null,
 };
 
 export default function WatchPartyRoom() {
@@ -128,6 +138,7 @@ export default function WatchPartyRoom() {
   const [mediaState, setMediaState] = useState<MediaState>(DEFAULT_MEDIA);
   const [screenShare, setScreenShare] = useState<ScreenShareState>(DEFAULT_SCREEN_SHARE);
   const [spotifyState, setSpotifyState] = useState<SpotifyState>(DEFAULT_SPOTIFY);
+  const [musicAudioShare, setMusicAudioShare] = useState<MusicAudioShareState>(DEFAULT_MUSIC_SHARE);
   const [spotifyOpen, setSpotifyOpen] = useState(() => {
     if (sessionStorage.getItem('arenasync_spotify_reopen') === '1') {
       sessionStorage.removeItem('arenasync_spotify_reopen');
@@ -254,6 +265,9 @@ export default function WatchPartyRoom() {
             setSpotifyState(rs.spotifyState);
             if (rs.spotifyState.embedUrl) setSpotifyOpen(true);
           }
+          if (rs.musicAudioShare) {
+            setMusicAudioShare(rs.musicAudioShare);
+          }
           setMessages(rs.messages);
 
           saveRecentRoom({
@@ -324,6 +338,20 @@ export default function WatchPartyRoom() {
       }
     });
 
+    s.on('spotify-playback-synced', ({ spotifyState: next }: { spotifyState: SpotifyState }) => {
+      setSpotifyState(next);
+    });
+
+    s.on('music-audio-started', ({ musicAudioShare: next }: { musicAudioShare: MusicAudioShareState }) => {
+      setMusicAudioShare(next);
+      setSpotifyOpen(true);
+      showToast(`${next.sharerName} is broadcasting music audio.`);
+    });
+
+    s.on('music-audio-stopped', () => {
+      setMusicAudioShare(DEFAULT_MUSIC_SHARE);
+    });
+
     s.on(
       'room-settings-updated',
       (settings: {
@@ -363,6 +391,7 @@ export default function WatchPartyRoom() {
     selfUserId,
     participants,
     screenShare,
+    musicAudioActive: musicAudioShare.active,
     onSystemToast: showToast,
   });
 
@@ -812,10 +841,17 @@ export default function WatchPartyRoom() {
 
             <SpotifySpace
               spotifyState={spotifyState}
+              musicAudioShare={musicAudioShare}
+              localMusicStream={webrtc.localMusicStream}
+              remoteMusicStream={webrtc.remoteMusicStream}
+              currentUserId={selfUserId}
               open={spotifyOpen}
               deafened={webrtc.deafened}
               onClose={() => setSpotifyOpen(false)}
               onSetSpotify={handleSetSpotify}
+              onSpotifyPlayback={(payload) => socket?.emit('spotify-playback', payload)}
+              onStartMusicAudioShare={webrtc.startMusicAudioShare}
+              onStopMusicAudioShare={webrtc.stopMusicAudioShare}
             />
           </div>
         </main>

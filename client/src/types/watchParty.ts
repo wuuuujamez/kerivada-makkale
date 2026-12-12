@@ -88,7 +88,16 @@ export interface SpotifyState {
   kind: string;
   spotifyId: string;
   loadedBy: string;
+  isPlaying?: boolean;
+  position?: number;
   updatedAt: number;
+}
+
+export interface MusicAudioShareState {
+  active: boolean;
+  sharerId: string | null;
+  sharerName: string | null;
+  sharerSocketId: string | null;
 }
 
 export interface RoomState {
@@ -105,6 +114,7 @@ export interface RoomState {
   mediaState: MediaState;
   screenShare: ScreenShareState;
   spotifyState?: SpotifyState;
+  musicAudioShare?: MusicAudioShareState;
   messages: ChatMessage[];
   serverTime: number;
 }

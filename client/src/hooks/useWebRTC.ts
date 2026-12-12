@@ -13,6 +13,7 @@ export type CallStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting';
 interface StreamMeta {
   cameraStreamId?: string;
   screenStreamId?: string;
+  musicStreamId?: string;
 }
 
 interface UseWebRTCParams {
@@ -21,6 +22,7 @@ interface UseWebRTCParams {
   selfUserId: string;
   participants: Participant[];
   screenShare: ScreenShareState;
+  musicAudioActive?: boolean;
   onSystemToast?: (message: string) => void;
 }
 
@@ -30,6 +32,7 @@ export function useWebRTC({
   selfUserId,
   participants,
   screenShare,
+  musicAudioActive = false,
   onSystemToast,
 }: UseWebRTCParams) {
   const [inCall, setInCall] = useState(false);
@@ -42,8 +45,10 @@ export function useWebRTC({
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [localMediaStream, setLocalMediaStream] = useState<MediaStream | null>(null);
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
+  const [localMusicStream, setLocalMusicStream] = useState<MediaStream | null>(null);
   const [remoteCameraStreams, setRemoteCameraStreams] = useState<Record<string, MediaStream>>({});
   const [remoteScreenStream, setRemoteScreenStream] = useState<MediaStream | null>(null);
+  const [remoteMusicStream, setRemoteMusicStream] = useState<MediaStream | null>(null);
   const [peerStatuses, setPeerStatuses] = useState<Record<string, string>>({});
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
 
@@ -64,6 +69,7 @@ export function useWebRTC({
   const wasMicOnBeforeDeafenRef = useRef(false);
   const wasCamOnBeforeDeafenRef = useRef(false);
   const localScreenRef = useRef<MediaStream | null>(null);
+  const localMusicRef = useRef<MediaStream | null>(null);
   const inCallRef = useRef(false);
   const participantsRef = useRef<Participant[]>(participants);
   participantsRef.current = participants;
@@ -79,6 +85,7 @@ export function useWebRTC({
     return {
       cameraStreamId: localMediaRef.current?.id,
       screenStreamId: localScreenRef.current?.id,
+      musicStreamId: localMusicRef.current?.id,
     };
   }, []);
 
@@ -89,6 +96,9 @@ export function useWebRTC({
     }
     if (localScreenRef.current) {
       localScreenRef.current.getTracks().forEach((t) => desiredTracks.set(t, localScreenRef.current!));
+    }
+    if (localMusicRef.current) {
+      localMusicRef.current.getTracks().forEach((t) => desiredTracks.set(t, localMusicRef.current!));
     }
 
     const senders = pc.getSenders();
@@ -192,6 +202,13 @@ export function useWebRTC({
               setRemoteScreenStream((cur) => (cur?.id === stream.id ? null : cur));
             }
           };
+        } else if (meta?.musicStreamId && stream.id === meta.musicStreamId) {
+          setRemoteMusicStream(new MediaStream(stream.getAudioTracks()));
+          stream.onremovetrack = () => {
+            if (stream.getAudioTracks().length === 0) {
+              setRemoteMusicStream(null);
+            }
+          };
         } else {
           setRemoteCameraStreams((prev) => ({
             ...prev,
@@ -236,12 +253,18 @@ export function useWebRTC({
     [socket, getOrCreatePeer, syncTracksToPeer, sendOfferToPeer]
   );
 
-  // Clear remoteScreenStream if room screenShare stops
+  // Clear remoteScreenStream / remoteMusicStream if room share stops
   useEffect(() => {
     if (!screenShare.active) {
       setRemoteScreenStream(null);
     }
   }, [screenShare.active]);
+
+  useEffect(() => {
+    if (!musicAudioActive) {
+      setRemoteMusicStream(null);
+    }
+  }, [musicAudioActive]);
 
   // Socket signaling handlers
   useEffect(() => {
@@ -376,12 +399,24 @@ export function useWebRTC({
       if (reason) onSystemToast?.(reason);
     };
 
+    const handleForceStopMusicAudio = () => {
+      if (localMusicRef.current) {
+        localMusicRef.current.getTracks().forEach((t) => t.stop());
+        localMusicRef.current = null;
+        setLocalMusicStream(null);
+        for (const pc of pcsRef.current.values()) {
+          syncTracksToPeer(pc);
+        }
+      }
+    };
+
     socket.on('peer-joined-call', handlePeerJoinedCall);
     socket.on('peer-left-call', handlePeerLeftCall);
     socket.on('webrtc-offer', handleOffer);
     socket.on('webrtc-answer', handleAnswer);
     socket.on('webrtc-ice-candidate', handleIceCandidate);
     socket.on('force-stop-screen-share', handleForceStopScreenShare);
+    socket.on('force-stop-music-audio', handleForceStopMusicAudio);
 
     return () => {
       socket.off('peer-joined-call', handlePeerJoinedCall);
@@ -390,6 +425,7 @@ export function useWebRTC({
       socket.off('webrtc-answer', handleAnswer);
       socket.off('webrtc-ice-candidate', handleIceCandidate);
       socket.off('force-stop-screen-share', handleForceStopScreenShare);
+      socket.off('force-stop-music-audio', handleForceStopMusicAudio);
     };
   }, [
     socket,
@@ -402,9 +438,9 @@ export function useWebRTC({
     onSystemToast,
   ]);
 
-  // If local user is sharing screen and a new participant joins the room, offer screen stream to them
+  // If local user is sharing screen or music audio and a new participant joins, offer stream to them
   useEffect(() => {
-    if (!localScreenRef.current || !socket) return;
+    if ((!localScreenRef.current && !localMusicRef.current) || !socket) return;
     const targets = participants
       .filter((p) => p.online && p.socketId !== socket.id && !pcsRef.current.has(p.socketId))
       .map((p) => p.socketId);
@@ -561,7 +597,65 @@ export function useWebRTC({
     socket?.emit('media-status', { micOn: next, camOn });
   }, [joinCall, micOn, camOn, socket, renegotiateAllPeers]);
 
-  const toggleDeafen = useCallback(() => {
+  const disableCameraHardware = useCallback(async () => {
+    const stream = localMediaRef.current;
+    if (stream) {
+      stream.getVideoTracks().forEach((t) => {
+        t.stop();
+        stream.removeTrack(t);
+      });
+      const updated = new MediaStream(stream.getTracks());
+      localMediaRef.current = updated;
+      setLocalMediaStream(updated);
+    }
+    if (rawMediaRef.current) {
+      rawMediaRef.current.getVideoTracks().forEach((t) => {
+        t.stop();
+        rawMediaRef.current?.removeTrack(t);
+      });
+    }
+    setCamOn(false);
+
+    const targets = participantsRef.current
+      .filter((p) => p.online && p.inCall && p.socketId !== socket?.id)
+      .map((p) => p.socketId);
+    if (targets.length > 0) {
+      await renegotiateAllPeers(targets);
+    }
+  }, [socket, renegotiateAllPeers]);
+
+  const enableCameraHardware = useCallback(async (): Promise<boolean> => {
+    try {
+      const videoStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
+      });
+      const track = videoStream.getVideoTracks()[0];
+      if (!track) return false;
+
+      if (rawMediaRef.current) {
+        rawMediaRef.current.addTrack(track);
+      }
+      const existingTracks = localMediaRef.current ? localMediaRef.current.getTracks() : [];
+      const updated = new MediaStream([...existingTracks, track]);
+      localMediaRef.current = updated;
+      setLocalMediaStream(updated);
+      setCamOn(true);
+      setPermissionNotice(null);
+
+      const targets = participantsRef.current
+        .filter((p) => p.online && p.inCall && p.socketId !== socket?.id)
+        .map((p) => p.socketId);
+      if (targets.length > 0) {
+        await renegotiateAllPeers(targets);
+      }
+      return true;
+    } catch {
+      setPermissionNotice('Camera access is blocked or no camera detected.');
+      return false;
+    }
+  }, [socket, renegotiateAllPeers]);
+
+  const toggleDeafen = useCallback(async () => {
     const nextDeafened = !deafenedRef.current;
     setDeafened(nextDeafened);
 
@@ -570,8 +664,6 @@ export function useWebRTC({
       wasMicOnBeforeDeafenRef.current = micOn;
       wasCamOnBeforeDeafenRef.current = camOn;
 
-      const nextMic = false;
-      const nextCam = false;
       if (inCallRef.current && stream) {
         if (micOn) {
           noisePipelineRef.current?.setMuted(true);
@@ -581,21 +673,19 @@ export function useWebRTC({
           setMicOn(false);
         }
         if (camOn) {
-          stream.getVideoTracks().forEach((t) => {
-            t.enabled = false;
-          });
-          setCamOn(false);
+          await disableCameraHardware();
         }
         if (micOn || camOn) {
-          socket?.emit('media-status', { micOn: nextMic, camOn: nextCam });
+          socket?.emit('media-status', { micOn: false, camOn: false });
         }
       }
-      onSystemToast?.('Deafened — all audio, microphone, and camera are turned off.');
+      onSystemToast?.('Deafened — audio muted and camera hardware released.');
     } else {
       const restoreMic = wasMicOnBeforeDeafenRef.current;
       const restoreCam = wasCamOnBeforeDeafenRef.current;
-      if (inCallRef.current && stream) {
-        if (restoreMic) {
+      let restoredCam = camOn;
+      if (inCallRef.current) {
+        if (restoreMic && stream) {
           noisePipelineRef.current?.setMuted(false);
           stream.getAudioTracks().forEach((t) => {
             t.enabled = true;
@@ -603,15 +693,12 @@ export function useWebRTC({
           setMicOn(true);
         }
         if (restoreCam) {
-          stream.getVideoTracks().forEach((t) => {
-            t.enabled = true;
-          });
-          setCamOn(true);
+          restoredCam = await enableCameraHardware();
         }
         if (restoreMic || restoreCam) {
           socket?.emit('media-status', {
             micOn: restoreMic || micOn,
-            camOn: restoreCam || camOn,
+            camOn: restoredCam,
           });
         }
       }
@@ -619,7 +706,7 @@ export function useWebRTC({
       wasCamOnBeforeDeafenRef.current = false;
       onSystemToast?.('Undeafened — audio and media restored.');
     }
-  }, [micOn, camOn, socket, onSystemToast]);
+  }, [micOn, camOn, socket, onSystemToast, disableCameraHardware, enableCameraHardware]);
 
   const toggleNoiseCancellation = useCallback(() => {
     const next = !noiseCancellationRef.current;
@@ -633,39 +720,17 @@ export function useWebRTC({
       await joinCall();
       return;
     }
-    const stream = localMediaRef.current;
-    if (!stream || stream.getVideoTracks().length === 0) {
-      try {
-        const videoStream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 360 } },
-        });
-        const track = videoStream.getVideoTracks()[0];
-        if (!localMediaRef.current) {
-          localMediaRef.current = new MediaStream([track]);
-          setLocalMediaStream(localMediaRef.current);
-        } else {
-          localMediaRef.current.addTrack(track);
-        }
-        setCamOn(true);
-        setPermissionNotice(null);
-        socket?.emit('media-status', { micOn, camOn: true });
-        const targets = participantsRef.current
-          .filter((p) => p.online && p.inCall && p.socketId !== socket?.id)
-          .map((p) => p.socketId);
-        await renegotiateAllPeers(targets);
-      } catch {
-        setPermissionNotice('Camera access is blocked or no camera detected.');
-      }
-      return;
-    }
 
-    const next = !camOn;
-    stream.getVideoTracks().forEach((t) => {
-      t.enabled = next;
-    });
-    setCamOn(next);
-    socket?.emit('media-status', { micOn, camOn: next });
-  }, [joinCall, micOn, camOn, socket, renegotiateAllPeers]);
+    if (camOn) {
+      await disableCameraHardware();
+      socket?.emit('media-status', { micOn, camOn: false });
+    } else {
+      const enabled = await enableCameraHardware();
+      if (enabled) {
+        socket?.emit('media-status', { micOn, camOn: true });
+      }
+    }
+  }, [joinCall, micOn, camOn, socket, disableCameraHardware, enableCameraHardware]);
 
   const stopScreenShare = useCallback(() => {
     if (localScreenRef.current) {
@@ -789,6 +854,72 @@ export function useWebRTC({
     };
   }, [localMediaStream, remoteCameraStreams, micOn, selfUserId]);
 
+  const stopMusicAudioShare = useCallback(() => {
+    if (localMusicRef.current) {
+      localMusicRef.current.getTracks().forEach((t) => t.stop());
+      localMusicRef.current = null;
+      setLocalMusicStream(null);
+    }
+    socket?.emit('music-audio-stop');
+
+    const targets = Array.from(pcsRef.current.keys());
+    if (inCallRef.current || localScreenRef.current) {
+      renegotiateAllPeers(targets);
+    } else {
+      targets.forEach((sid) => closePeer(sid));
+    }
+  }, [socket, renegotiateAllPeers, closePeer]);
+
+  const startMusicAudioShare = useCallback(async () => {
+    if (!socket) return;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      onSystemToast?.('Tab audio sharing is not supported in this browser.');
+      return;
+    }
+
+    try {
+      const captured = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        } as MediaTrackConstraints,
+      });
+
+      // Stop video track immediately — we only broadcast audio for Spotify music
+      captured.getVideoTracks().forEach((t) => t.stop());
+      const audioTracks = captured.getAudioTracks();
+      if (audioTracks.length === 0) {
+        onSystemToast?.('No audio track shared. Select a browser tab and check "Share tab audio"!');
+        return;
+      }
+
+      const audioOnlyStream = new MediaStream(audioTracks);
+      socket.emit('music-audio-start', {}, async (ack: { ok: boolean }) => {
+        if (!ack?.ok) {
+          audioOnlyStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localMusicRef.current = audioOnlyStream;
+        setLocalMusicStream(audioOnlyStream);
+
+        audioTracks[0].onended = () => {
+          stopMusicAudioShare();
+        };
+
+        const targets = participantsRef.current
+          .filter((p) => p.online && p.socketId !== socket.id)
+          .map((p) => p.socketId);
+        await renegotiateAllPeers(targets);
+      });
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError' && (err as Error)?.name !== 'NotAllowedError') {
+        onSystemToast?.('Could not share music audio.');
+      }
+    }
+  }, [socket, onSystemToast, stopMusicAudioShare, renegotiateAllPeers]);
+
   // Cleanup all streams & connections on unmount
   useEffect(() => {
     return () => {
@@ -796,6 +927,7 @@ export function useWebRTC({
       rawMediaRef.current?.getTracks().forEach((t) => t.stop());
       localMediaRef.current?.getTracks().forEach((t) => t.stop());
       localScreenRef.current?.getTracks().forEach((t) => t.stop());
+      localMusicRef.current?.getTracks().forEach((t) => t.stop());
       pcsRef.current.forEach((pc) => pc.close());
       pcsRef.current.clear();
     };
@@ -812,8 +944,10 @@ export function useWebRTC({
     permissionNotice,
     localMediaStream,
     localScreenStream,
+    localMusicStream,
     remoteCameraStreams,
     remoteScreenStream,
+    remoteMusicStream,
     peerStatuses,
     activeSpeakers,
     joinCall,
@@ -824,5 +958,7 @@ export function useWebRTC({
     toggleNoiseCancellation,
     startScreenShare,
     stopScreenShare,
+    startMusicAudioShare,
+    stopMusicAudioShare,
   };
 }

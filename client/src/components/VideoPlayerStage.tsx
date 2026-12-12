@@ -16,6 +16,8 @@ import {
   Play,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
   Sparkles,
   Volume2,
   VolumeX,
@@ -48,6 +50,61 @@ const SAMPLE_STREAMS = [
     url: 'https://www.espn.com',
   },
 ];
+
+const AD_SEGMENT_PATTERNS = [
+  /doubleclick\.net/i,
+  /googlesyndication\.com/i,
+  /googleadservices\.com/i,
+  /adnxs\.com/i,
+  /popads\.net/i,
+  /adsterra\.com/i,
+  /exoclick\.com/i,
+  /propellerads\.com/i,
+  /dai\.google\.com\/linear\/ad/i,
+  /\/ima3/i,
+];
+
+function stripAdSegmentsFromM3u8(manifest: string): string {
+  const lines = manifest.split('\n');
+  const out: string[] = [];
+  let skipNextUri = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (skipNextUri) {
+      skipNextUri = false;
+      continue;
+    }
+    if (AD_SEGMENT_PATTERNS.some((rx) => rx.test(line))) {
+      // Remove preceding #EXTINF line if it belongs to this ad segment
+      if (out.length > 0 && out[out.length - 1].startsWith('#EXTINF')) {
+        out.pop();
+      }
+      continue;
+    }
+    if (line.startsWith('#EXTINF') && i + 1 < lines.length && AD_SEGMENT_PATTERNS.some((rx) => rx.test(lines[i + 1]))) {
+      skipNextUri = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function createAdBlockingPlaylistLoader() {
+  const BaseLoader = Hls.DefaultConfig.loader as any;
+  return class AdBlockingPlaylistLoader extends BaseLoader {
+    load(context: any, config: any, callbacks: any) {
+      const origOnSuccess = callbacks.onSuccess;
+      callbacks.onSuccess = (response: any, stats: any, ctx: any, networkDetails: any) => {
+        if (typeof response?.data === 'string' && response.data.includes('#EXTM3U')) {
+          response.data = stripAdSegmentsFromM3u8(response.data);
+        }
+        origOnSuccess(response, stats, ctx, networkDetails);
+      };
+      super.load(context, config, callbacks);
+    }
+  };
+}
 
 let ytApiPromise: Promise<void> | null = null;
 function loadYouTubeApi(): Promise<void> {
@@ -202,6 +259,7 @@ export default function VideoPlayerStage({
   const [screenVolume, setScreenVolume] = useState(0.85);
   const [screenMuted, setScreenMuted] = useState(false);
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [adBlockerEnabled, setAdBlockerEnabled] = useState(true);
   const [iframeLoadError, setIframeLoadError] = useState(false);
 
   useEffect(() => {
@@ -269,7 +327,11 @@ export default function VideoPlayerStage({
 
     if (mediaState.sourceType === 'hls') {
       if (Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true,
+          ...(adBlockerEnabled ? { pLoader: createAdBlockingPlaylistLoader() as any } : {}),
+        });
         hls.loadSource(mediaState.url);
         hls.attachMedia(video);
         hlsRef.current = hls;
@@ -286,7 +348,7 @@ export default function VideoPlayerStage({
         hlsRef.current = null;
       }
     };
-  }, [mediaState.url, mediaState.sourceType]);
+  }, [mediaState.url, mediaState.sourceType, adBlockerEnabled]);
 
   // Sync Direct / HLS video playback state when mediaState changes
   useEffect(() => {
@@ -359,6 +421,7 @@ export default function VideoPlayerStage({
 
       ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
         videoId: mediaState.videoId,
+        host: adBlockerEnabled ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com',
         width: '100%',
         height: '100%',
         playerVars: {
@@ -366,6 +429,7 @@ export default function VideoPlayerStage({
           controls: canControlPlayback ? 1 : 0,
           modestbranding: 1,
           rel: 0,
+          iv_load_policy: 3,
           playsinline: 1,
         },
         events: {
@@ -614,6 +678,25 @@ export default function VideoPlayerStage({
           </div>
         )}
 
+        {/* Ad & Popup Blocker Toggle */}
+        <button
+          type="button"
+          onClick={() => setAdBlockerEnabled((b) => !b)}
+          title={
+            adBlockerEnabled
+              ? 'Ad & Popup Blocker ON (blocks ad popups, redirects & HLS ad segments)'
+              : 'Ad & Popup Blocker OFF'
+          }
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            adBlockerEnabled
+              ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+              : 'border border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          {adBlockerEnabled ? <ShieldCheck className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}
+          <span className="hidden sm:inline">{adBlockerEnabled ? 'Ad Block ON' : 'Ad Block OFF'}</span>
+        </button>
+
         {/* Screen Share CTA right on the bar */}
         {screenShare.active && (isLocalSharer || isHost) ? (
           <button
@@ -671,17 +754,37 @@ export default function VideoPlayerStage({
                 )}
 
                 {!isLocalSharer && (
-                  <VolumePopoverButton
-                    volume={screenVolume}
-                    muted={screenMuted}
-                    open={volumePopoverOpen}
-                    onToggleOpen={() => setVolumePopoverOpen((o) => !o)}
-                    onToggleMute={() => setScreenMuted((m) => !m)}
-                    onChangeVolume={(v) => {
-                      setScreenVolume(v);
-                      if (v > 0 && screenMuted) setScreenMuted(false);
-                    }}
-                  />
+                  <div className="flex items-center gap-1.5 rounded-lg bg-black/60 px-2.5 py-1 backdrop-blur-md">
+                    <button
+                      type="button"
+                      onClick={() => setScreenMuted((m) => !m)}
+                      className="rounded p-0.5 text-slate-200 hover:bg-white/10"
+                      title={screenMuted ? 'Unmute shared screen audio' : 'Mute shared screen audio'}
+                    >
+                      {screenMuted || screenVolume === 0 || deafened ? (
+                        <VolumeX className="h-4 w-4 text-rose-400" />
+                      ) : (
+                        <Volume2 className="h-4 w-4 text-emerald-400" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={screenMuted || deafened ? 0 : screenVolume}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setScreenVolume(v);
+                        if (v > 0 && screenMuted) setScreenMuted(false);
+                      }}
+                      className="h-1.5 w-20 cursor-pointer accent-emerald-400 sm:w-24"
+                      aria-label="Adjust shared screen volume"
+                    />
+                    <span className="font-mono-code w-8 text-right text-[11px] font-semibold text-white">
+                      {screenMuted || deafened ? '0%' : `${Math.round(screenVolume * 100)}%`}
+                    </span>
+                  </div>
                 )}
 
                 <button
@@ -1025,20 +1128,32 @@ export default function VideoPlayerStage({
           /* CASE 6: Vimeo / Twitch / Generic Embeddable Iframe */
           <div className="relative flex h-full w-full flex-col bg-black">
             <iframe
+              key={`${mediaState.embedUrl}-${adBlockerEnabled ? 'sb' : 'raw'}`}
               src={mediaState.sourceType === 'twitch' ? twitchEmbedSrc : mediaState.embedUrl}
               title={mediaState.title || 'Embedded Stream'}
               className="h-full w-full flex-1 border-0"
+              sandbox={
+                adBlockerEnabled
+                  ? 'allow-scripts allow-same-origin allow-forms allow-presentation allow-encrypted-media'
+                  : undefined
+              }
               allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
               allowFullScreen
               onError={() => setIframeLoadError(true)}
             />
             <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#0b111d] px-3 py-2 text-[11px] text-slate-300">
               <div className="flex items-center gap-2 truncate">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                {adBlockerEnabled ? (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                )}
                 <span className="truncate">
                   {iframeLoadError
                     ? 'This site failed to load inside an embed.'
-                    : 'External iframe loaded. If playback is blocked or out of sync, use Screen Share.'}
+                    : adBlockerEnabled
+                      ? 'Ad & popup blocker active (popups/redirects blocked). If a stream needs popups, toggle Ad Block OFF or use Screen Share.'
+                      : 'External iframe loaded. If playback is blocked or out of sync, use Screen Share.'}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1046,9 +1161,11 @@ export default function VideoPlayerStage({
                   <button
                     type="button"
                     onClick={onStartScreenShare}
-                    className="rounded-lg bg-cyan-500/20 px-2.5 py-1 font-semibold text-cyan-300 transition hover:bg-cyan-500 hover:text-slate-950"
+                    title="Share this tab with full room volume & audio control"
+                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2.5 py-1 font-semibold text-cyan-300 transition hover:bg-cyan-500 hover:text-slate-950"
                   >
-                    Share Screen Instead
+                    <Volume2 className="h-3.5 w-3.5" />
+                    Share Screen (Room Volume)
                   </button>
                 )}
                 <button
