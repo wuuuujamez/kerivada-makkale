@@ -26,9 +26,17 @@ interface ServerRailProps {
   activeRoomId?: string;
   onOpenCreate: () => void;
   onOpenJoin: () => void;
+  onHomeClick?: () => void;
+  onServerContextMenu?: (e: React.MouseEvent, server: RoomSummary) => void;
 }
 
-export default function ServerRail({ activeRoomId, onOpenCreate, onOpenJoin }: ServerRailProps) {
+export default function ServerRail({
+  activeRoomId,
+  onOpenCreate,
+  onOpenJoin,
+  onHomeClick,
+  onServerContextMenu,
+}: ServerRailProps) {
   const navigate = useNavigate();
   const [servers, setServers] = useState<RoomSummary[]>([]);
 
@@ -92,8 +100,8 @@ export default function ServerRail({ activeRoomId, onOpenCreate, onOpenJoin }: S
         )}
         <button
           type="button"
-          onClick={() => navigate('/')}
-          title="കേറിവാട മക്കളെ — Home"
+          onClick={() => (onHomeClick ? onHomeClick() : navigate('/'))}
+          title={onHomeClick ? 'Minimize server to Home (stay connected)' : 'കേറിവാട മക്കളെ — Home'}
           className={`flex h-12 w-12 items-center justify-center transition-all ${
             !normalizedActive
               ? 'rounded-2xl bg-[#5865f2] text-white shadow-lg shadow-[#5865f2]/25'
@@ -124,6 +132,7 @@ export default function ServerRail({ activeRoomId, onOpenCreate, onOpenJoin }: S
               <button
                 type="button"
                 onClick={() => navigate(`/room/${server.id}`)}
+                onContextMenu={(e) => onServerContextMenu?.(e, server)}
                 title={`${server.name} (${server.participantCount} online)`}
                 style={{ backgroundColor: isActive ? bg : undefined }}
                 className={`relative flex h-12 w-12 items-center justify-center font-display text-sm font-bold transition-all ${

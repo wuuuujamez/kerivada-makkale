@@ -89,7 +89,14 @@ app.get('/api/rooms/public', (_req, res) => {
 app.get('/api/rooms/my', (req, res) => {
   const userId = String(req.query.userId || '');
   const email = String(req.query.email || '');
-  res.json({ rooms: roomManager.listRoomsForUser({ userId, email }) });
+  const rooms = roomManager.listRoomsForUser({ userId, email }).map((summary) => {
+    const full = roomManager.getRoom(summary.id);
+    return {
+      ...summary,
+      invitedEmails: full ? Array.from(full.invitedEmails) : [],
+    };
+  });
+  res.json({ rooms });
 });
 
 app.post('/api/rooms', (req, res) => {
@@ -178,6 +185,55 @@ app.post('/api/rooms/:roomId/send-email', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to send email.' });
   }
+});
+
+app.patch('/api/rooms/:roomId', (req, res) => {
+  const room = roomManager.getRoom(req.params.roomId);
+  if (!room) {
+    return res.status(404).json({ error: 'Server not found.' });
+  }
+  const { userId, email, name, privacy, invitedEmails, allowAddedMembersAsHost } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const isAuthorized =
+    room.hostId === userId ||
+    (room.allowAddedMembersAsHost && cleanEmail && room.invitedEmails.has(cleanEmail)) ||
+    room.participants.get(userId)?.isHost;
+
+  if (!isAuthorized) {
+    return res.status(403).json({ error: 'Only the server host or added co-hosts can edit this server.' });
+  }
+
+  if (typeof name === 'string' && name.trim()) {
+    room.name = name.trim().slice(0, 60);
+  }
+  if (privacy === 'public' || privacy === 'private' || privacy === 'invited') {
+    room.privacy = privacy;
+  }
+  if (typeof allowAddedMembersAsHost === 'boolean') {
+    room.allowAddedMembersAsHost = allowAddedMembersAsHost;
+  }
+  if (invitedEmails !== undefined) {
+    room.invitedEmails = new Set(normalizeEmailList(invitedEmails));
+  }
+  roomManager.scheduleSave();
+
+  const updated = {
+    name: room.name,
+    privacy: room.privacy,
+    allowGuestPlayback: room.allowGuestPlayback,
+    allowGuestScreenShare: room.allowGuestScreenShare,
+    allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+    invitedEmails: Array.from(room.invitedEmails),
+  };
+  io.to(room.id).emit('room-settings-updated', updated);
+
+  res.json({
+    ok: true,
+    room: {
+      ...roomManager.serializeRoomSummary(room),
+      invitedEmails: updated.invitedEmails,
+    },
+  });
 });
 
 app.delete('/api/rooms/:roomId', (req, res) => {

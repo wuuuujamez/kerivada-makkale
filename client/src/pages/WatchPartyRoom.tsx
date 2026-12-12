@@ -11,6 +11,7 @@ import {
   LogOut,
   Mail,
   MessageSquare,
+  Minimize2,
   Music,
   Radio,
   Tv,
@@ -100,8 +101,21 @@ const DEFAULT_MUSIC_SHARE: MusicAudioShareState = {
   sharerSocketId: null,
 };
 
-export default function WatchPartyRoom() {
-  const { roomId = '' } = useParams<{ roomId: string }>();
+interface WatchPartyRoomProps {
+  roomIdOverride?: string;
+  onMinimize?: (roomName?: string) => void;
+  onRoomNameChange?: (name: string) => void;
+  onLeave?: () => void;
+}
+
+export default function WatchPartyRoom({
+  roomIdOverride,
+  onMinimize,
+  onRoomNameChange,
+  onLeave,
+}: WatchPartyRoomProps = {}) {
+  const { roomId: paramRoomId = '' } = useParams<{ roomId: string }>();
+  const roomId = roomIdOverride || paramRoomId;
   const navigate = useNavigate();
   const location = useLocation();
   const navState = (location.state as LocationState) || {};
@@ -258,6 +272,7 @@ export default function WatchPartyRoom() {
             allowAddedMembersAsHost: rs.allowAddedMembersAsHost,
             invitedEmails: rs.invitedEmails || [],
           });
+          onRoomNameChange?.(rs.name);
           setParticipants(rs.participants);
           setMediaState(rs.mediaState);
           setScreenShare(rs.screenShare);
@@ -363,6 +378,7 @@ export default function WatchPartyRoom() {
         invitedEmails?: string[];
       }) => {
         setRoomMeta((prev) => (prev ? { ...prev, ...settings } : prev));
+        if (settings.name) onRoomNameChange?.(settings.name);
         showToast('Room settings updated.');
       }
     );
@@ -500,7 +516,19 @@ export default function WatchPartyRoom() {
   function handleLeaveRoom() {
     webrtc.leaveCall();
     socket?.emit('leave-room');
-    navigate('/');
+    if (onLeave) {
+      onLeave();
+    } else {
+      navigate('/');
+    }
+  }
+
+  function handleMinimizeRoom() {
+    if (onMinimize) {
+      onMinimize(roomMeta?.name || roomId);
+    } else {
+      navigate('/');
+    }
   }
 
   // Error / Kicked / Not Found screen
@@ -646,6 +674,7 @@ export default function WatchPartyRoom() {
           activeRoomId={roomMeta?.id || roomId}
           onOpenCreate={() => setCreateServerOpen(true)}
           onOpenJoin={() => setJoinServerOpen(true)}
+          onHomeClick={handleMinimizeRoom}
         />
       </div>
 
@@ -654,11 +683,11 @@ export default function WatchPartyRoom() {
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-black/30 bg-[#2b2d31] px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <button
-            onClick={handleLeaveRoom}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition hover:bg-white/10 hover:text-white"
-            title="Back to Home"
+            onClick={handleMinimizeRoom}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition hover:bg-[#5865f2] hover:text-white"
+            title="Minimize Server to Home (stay connected)"
           >
-            <Tv className="h-4 w-4 text-emerald-400" />
+            <Minimize2 className="h-4 w-4" />
           </button>
 
           <div className="min-w-0">
