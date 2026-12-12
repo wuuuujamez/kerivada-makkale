@@ -45,10 +45,13 @@ export default function SpotifyCallback() {
         {error && (
           <button
             type="button"
-            onClick={() => navigate('/', { replace: true })}
+            onClick={() => {
+              const returnPath = sessionStorage.getItem('arenasync_spotify_return_path') || '/';
+              navigate(returnPath, { replace: true });
+            }}
             className="mt-5 rounded-xl bg-[#1DB954] px-5 py-2 text-xs font-bold text-slate-950 hover:bg-[#1ed760]"
           >
-            Back to ArenaSync
+            Back to കേറിവാട മക്കളെ
           </button>
         )}
       </div>

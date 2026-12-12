@@ -125,6 +125,15 @@ export async function startSpotifyOAuth(
   window.location.href = `https://accounts.spotify.com/authorize?${params.toString()}`;
 }
 
+async function readResponseSafely(res: Response): Promise<{ json: any; text: string }> {
+  const text = await res.text();
+  try {
+    return { json: JSON.parse(text), text };
+  } catch {
+    return { json: null, text };
+  }
+}
+
 export async function completeSpotifyOAuth(code: string): Promise<string> {
   const verifier = sessionStorage.getItem(SPOTIFY_VERIFIER_KEY);
   const clientId = getSavedSpotifyClientId();
@@ -148,18 +157,24 @@ export async function completeSpotifyOAuth(code: string): Promise<string> {
     body: body.toString(),
   });
 
-  const tokenData = await tokenRes.json();
-  if (!tokenRes.ok || !tokenData.access_token) {
-    throw new Error(tokenData.error_description || tokenData.error || 'Spotify login failed.');
+  const { json: tokenData, text: tokenText } = await readResponseSafely(tokenRes);
+  if (!tokenRes.ok || !tokenData?.access_token) {
+    throw new Error(
+      tokenData?.error_description || tokenData?.error || tokenText || 'Spotify login failed.'
+    );
   }
 
   const meRes = await fetch('https://api.spotify.com/v1/me', {
     headers: { Authorization: `Bearer ${tokenData.access_token}` },
   });
-  const user = (await meRes.json()) as SpotifyUserProfile;
-  if (!meRes.ok || !user?.id) {
-    throw new Error('Could not fetch your Spotify profile.');
+  const { json: meJson, text: meText } = await readResponseSafely(meRes);
+  if (!meRes.ok || !meJson?.id) {
+    const detail = meJson?.error?.message || meText.trim() || `HTTP ${meRes.status}`;
+    throw new Error(
+      `Spotify API rejected this account (${detail}). Make sure the Spotify Developer App owner has an active Spotify Premium subscription and this email is added under "Users and Access" in developer.spotify.com/dashboard.`
+    );
   }
+  const user = meJson as SpotifyUserProfile;
 
   const stored: StoredSpotifyAuth = {
     accessToken: tokenData.access_token,
