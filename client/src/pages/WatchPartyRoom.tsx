@@ -9,6 +9,7 @@ import {
   Link2,
   Lock,
   LogOut,
+  Mail,
   MessageSquare,
   Music,
   Radio,
@@ -27,14 +28,18 @@ import {
   RoomSummary,
   ScreenShareState,
   SpotifyState,
+  UserProfile,
 } from '../types/watchParty';
 import {
   AVATAR_PALETTE,
   getOrCreateUserId,
   getSavedAvatarColor,
   getSavedDisplayName,
+  getSavedEmail,
+  getSavedUserProfile,
   saveAvatarColor,
   saveDisplayName,
+  saveEmail,
   saveRecentRoom,
 } from '../utils/identity';
 import { useWebRTC } from '../hooks/useWebRTC';
@@ -43,9 +48,16 @@ import CallDock, { VideoTilesGrid } from '../components/CallDock';
 import ChatSidebar from '../components/ChatSidebar';
 import ParticipantsPanel from '../components/ParticipantsPanel';
 import SpotifySpace from '../components/SpotifySpace';
+import SendEmailModal from '../components/SendEmailModal';
+import ServerRail from '../components/ServerRail';
+import CreateRoomModal from '../components/CreateRoomModal';
+import JoinRoomModal from '../components/JoinRoomModal';
+import UserDock from '../components/UserDock';
+import ProfileModal from '../components/ProfileModal';
 
 interface LocationState {
   displayName?: string;
+  email?: string;
   avatarColor?: string;
   passcode?: string;
   justCreated?: boolean;
@@ -89,6 +101,7 @@ export default function WatchPartyRoom() {
   // Identity / Join Gate State (if user opened an invite link directly)
   const [entered, setEntered] = useState(Boolean(navState.displayName || getSavedDisplayName()));
   const [displayName, setDisplayName] = useState(navState.displayName || getSavedDisplayName() || '');
+  const [email, setEmail] = useState(navState.email || getSavedEmail() || '');
   const [avatarColor, setAvatarColor] = useState(navState.avatarColor || getSavedAvatarColor());
   const [passcode, setPasscode] = useState(navState.passcode || '');
   const [roomPreview, setRoomPreview] = useState<RoomSummary | null>(null);
@@ -101,13 +114,32 @@ export default function WatchPartyRoom() {
   const [socketConnected, setSocketConnected] = useState(false);
   const [roomMeta, setRoomMeta] = useState<Pick<
     RoomState,
-    'id' | 'name' | 'privacy' | 'hasPasscode' | 'hostId' | 'allowGuestPlayback' | 'allowGuestScreenShare'
+    | 'id'
+    | 'name'
+    | 'privacy'
+    | 'hasPasscode'
+    | 'hostId'
+    | 'allowGuestPlayback'
+    | 'allowGuestScreenShare'
+    | 'allowAddedMembersAsHost'
+    | 'invitedEmails'
   > | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [mediaState, setMediaState] = useState<MediaState>(DEFAULT_MEDIA);
   const [screenShare, setScreenShare] = useState<ScreenShareState>(DEFAULT_SCREEN_SHARE);
   const [spotifyState, setSpotifyState] = useState<SpotifyState>(DEFAULT_SPOTIFY);
-  const [spotifyOpen, setSpotifyOpen] = useState(false);
+  const [spotifyOpen, setSpotifyOpen] = useState(() => {
+    if (sessionStorage.getItem('arenasync_spotify_reopen') === '1') {
+      sessionStorage.removeItem('arenasync_spotify_reopen');
+      return true;
+    }
+    return false;
+  });
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [createServerOpen, setCreateServerOpen] = useState(false);
+  const [joinServerOpen, setJoinServerOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => getSavedUserProfile());
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [liveReactions, setLiveReactions] = useState<LiveReaction[]>([]);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
@@ -142,7 +174,11 @@ export default function WatchPartyRoom() {
           setLookupError(data.error || 'Watch party room not found.');
         } else {
           setRoomPreview(data.room);
-          if (data.room.hasPasscode && !navState.passcode && !navState.justCreated) {
+          if (
+            ((data.room.hasPasscode && !navState.passcode) ||
+              (data.room.requiresEmailInvite && !email.trim())) &&
+            !navState.justCreated
+          ) {
             setEntered(false);
           }
         }
@@ -175,12 +211,22 @@ export default function WatchPartyRoom() {
           roomId,
           userId: selfUserId,
           name: displayName.trim(),
+          email: email.trim(),
           avatarColor,
+          avatarUrl: userProfile.avatarUrl,
+          customStatus: userProfile.customStatus,
+          presence: userProfile.presence,
           passcode,
         },
-        (ack: { ok: boolean; error?: string; requiresPasscode?: boolean; roomState?: RoomState }) => {
+        (ack: {
+          ok: boolean;
+          error?: string;
+          requiresPasscode?: boolean;
+          requiresEmailInvite?: boolean;
+          roomState?: RoomState;
+        }) => {
           if (!ack?.ok || !ack.roomState) {
-            if (ack?.requiresPasscode) {
+            if (ack?.requiresPasscode || ack?.requiresEmailInvite) {
               setEntered(false);
             }
             setJoinError(ack?.error || 'Unable to join room.');
@@ -198,6 +244,8 @@ export default function WatchPartyRoom() {
             hostId: rs.hostId,
             allowGuestPlayback: rs.allowGuestPlayback,
             allowGuestScreenShare: rs.allowGuestScreenShare,
+            allowAddedMembersAsHost: rs.allowAddedMembersAsHost,
+            invitedEmails: rs.invitedEmails || [],
           });
           setParticipants(rs.participants);
           setMediaState(rs.mediaState);
@@ -278,9 +326,16 @@ export default function WatchPartyRoom() {
 
     s.on(
       'room-settings-updated',
-      (settings: { privacy: 'private' | 'public'; allowGuestPlayback: boolean; allowGuestScreenShare: boolean }) => {
+      (settings: {
+        name?: string;
+        privacy: 'private' | 'public' | 'invited';
+        allowGuestPlayback: boolean;
+        allowGuestScreenShare: boolean;
+        allowAddedMembersAsHost?: boolean;
+        invitedEmails?: string[];
+      }) => {
         setRoomMeta((prev) => (prev ? { ...prev, ...settings } : prev));
-        showToast('Room settings updated by host.');
+        showToast('Room settings updated.');
       }
     );
 
@@ -297,7 +352,8 @@ export default function WatchPartyRoom() {
     };
   }, [entered, roomId, selfUserId, lookupError, kickedReason]);
 
-  const isHost = roomMeta?.hostId === selfUserId;
+  const selfParticipant = participants.find((p) => p.id === selfUserId);
+  const isHost = Boolean(selfParticipant?.isHost || roomMeta?.hostId === selfUserId);
   const canControlPlayback = Boolean(isHost || roomMeta?.allowGuestPlayback);
   const canShareScreen = Boolean(isHost || roomMeta?.allowGuestScreenShare);
 
@@ -317,9 +373,25 @@ export default function WatchPartyRoom() {
       return;
     }
     saveDisplayName(displayName.trim());
+    if (email.trim()) saveEmail(email.trim());
     saveAvatarColor(avatarColor);
     setJoinError('');
     setEntered(true);
+  }
+
+  async function handleAddInvitedEmails(emails: string) {
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(roomMeta?.id || roomId)}/invite-emails`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emails }),
+      });
+      if (res.ok) {
+        showToast('Added friend email(s) to room.');
+      }
+    } catch {
+      showToast('Could not add email(s).');
+    }
   }
 
   async function handleLoadUrl(url: string) {
@@ -481,6 +553,19 @@ export default function WatchPartyRoom() {
               </div>
             </div>
 
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Your Email {roomPreview?.requiresEmailInvite ? '(Required)' : '(Optional — unlocks co-host if added)'}
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@gmail.com"
+                className="w-full rounded-xl border border-white/10 bg-[#070b12] px-4 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+              />
+            </div>
+
             {roomPreview?.hasPasscode && (
               <div>
                 <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -526,9 +611,18 @@ export default function WatchPartyRoom() {
   const onlineCount = participants.filter((p) => p.online).length;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#070b12] text-slate-100 lg:h-screen lg:overflow-hidden">
+    <div className="flex min-h-screen bg-[#313338] text-[#f2f3f5] lg:h-screen lg:overflow-hidden">
+      <div className="hidden sm:flex">
+        <ServerRail
+          activeRoomId={roomMeta?.id || roomId}
+          onOpenCreate={() => setCreateServerOpen(true)}
+          onOpenJoin={() => setJoinServerOpen(true)}
+        />
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col lg:h-screen lg:overflow-hidden">
       {/* Top Room Header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0b111d]/95 px-4 py-3 backdrop-blur-md">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-black/30 bg-[#2b2d31] px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <button
             onClick={handleLeaveRoom}
@@ -584,6 +678,16 @@ export default function WatchPartyRoom() {
           >
             {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
             {copiedLink ? 'Copied!' : 'Copy Invite Link'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setEmailModalOpen(true)}
+            title="Send email invite or streaming notification"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Email</span>
           </button>
 
           <button
@@ -717,7 +821,7 @@ export default function WatchPartyRoom() {
         </main>
 
         {/* Right Sidebar: Video Grid (full height by default, minimized when Chat/Participants opens) */}
-        <aside className="flex h-[520px] w-full shrink-0 flex-col border-t border-white/10 bg-[#0b111d] lg:h-auto lg:w-[360px] lg:border-l lg:border-t-0 xl:w-[390px]">
+        <aside className="flex h-[520px] w-full shrink-0 flex-col border-t border-black/30 bg-[#2b2d31] lg:h-auto lg:w-[360px] lg:border-l lg:border-t-0 xl:w-[390px]">
           <VideoTilesGrid
             participants={participants}
             selfUserId={selfUserId}
@@ -797,6 +901,8 @@ export default function WatchPartyRoom() {
                     privacy={roomMeta?.privacy || 'private'}
                     allowGuestPlayback={Boolean(roomMeta?.allowGuestPlayback)}
                     allowGuestScreenShare={roomMeta?.allowGuestScreenShare ?? true}
+                    allowAddedMembersAsHost={roomMeta?.allowAddedMembersAsHost ?? true}
+                    invitedEmails={roomMeta?.invitedEmails || []}
                     activeSpeakers={webrtc.activeSpeakers}
                     localAudioPrefs={localAudioPrefs}
                     onToggleLocalMute={handleToggleLocalMute}
@@ -804,13 +910,54 @@ export default function WatchPartyRoom() {
                     onKickParticipant={(targetUserId) => socket?.emit('kick-participant', { targetUserId })}
                     onTransferHost={(targetUserId) => socket?.emit('transfer-host', { targetUserId })}
                     onStopScreenShare={webrtc.stopScreenShare}
+                    onAddInvitedEmails={handleAddInvitedEmails}
+                    onOpenEmailModal={() => setEmailModalOpen(true)}
                     onUpdateSettings={(settings) => socket?.emit('update-room-settings', settings)}
                   />
                 )}
               </div>
             </>
           )}
+
+          <UserDock profile={userProfile} onOpenProfile={() => setProfileOpen(true)} />
         </aside>
+      </div>
+
+      <SendEmailModal
+        open={emailModalOpen}
+        onClose={() => setEmailModalOpen(false)}
+        roomId={roomMeta?.id || roomId}
+        roomName={roomMeta?.name || 'കേറിവാട മക്കളെ'}
+        senderName={displayName || 'A friend'}
+        invitedEmails={roomMeta?.invitedEmails || []}
+        isStreamingOrSharing={Boolean(screenShare.active || mediaState.sourceType !== 'none')}
+        streamTitle={
+          screenShare.active
+            ? `${screenShare.sharerName}'s screen`
+            : mediaState.title || ''
+        }
+      />
+
+      <CreateRoomModal open={createServerOpen} onClose={() => setCreateServerOpen(false)} />
+      <JoinRoomModal open={joinServerOpen} onClose={() => setJoinServerOpen(false)} />
+      <ProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        onSaved={(updated) => {
+          setUserProfile(updated);
+          setDisplayName(updated.displayName);
+          setAvatarColor(updated.avatarColor);
+          if (updated.email) setEmail(updated.email);
+          socket?.emit('update-profile', {
+            name: updated.displayName,
+            avatarColor: updated.avatarColor,
+            avatarUrl: updated.avatarUrl || '',
+            customStatus: updated.customStatus,
+            presence: updated.presence,
+          });
+          showToast('Profile updated!');
+        }}
+      />
       </div>
     </div>
   );

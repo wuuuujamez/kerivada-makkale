@@ -129,6 +129,7 @@ function VideoTile({
           <Avatar
             name={participant.name}
             color={participant.avatarColor}
+            avatarUrl={participant.avatarUrl}
             size="md"
             isHost={participant.isHost}
             isSpeaking={isSpeaking}

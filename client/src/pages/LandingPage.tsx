@@ -1,25 +1,31 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight,
-  Clock,
+  Compass,
   Globe,
-  MessageSquare,
-  MonitorUp,
+  Hash,
   Play,
   Plus,
   Radio,
   Trash2,
-  Tv,
+  User,
   Users,
-  Video,
-  Zap,
 } from 'lucide-react';
-import { RecentRoomEntry, RoomSummary } from '../types/watchParty';
-import { getRecentRooms, removeRecentRoom } from '../utils/identity';
+import { RecentRoomEntry, RoomSummary, UserProfile } from '../types/watchParty';
+import {
+  getOrCreateUserId,
+  getRecentRooms,
+  getSavedEmail,
+  getSavedUserProfile,
+  removeRecentRoom,
+} from '../utils/identity';
 import CreateRoomModal from '../components/CreateRoomModal';
 import JoinRoomModal from '../components/JoinRoomModal';
 import Avatar from '../components/Avatar';
+import ServerRail from '../components/ServerRail';
+import UserDock from '../components/UserDock';
+import ProfileModal from '../components/ProfileModal';
 
 interface LandingPageProps {
   autoOpenJoin?: boolean;
@@ -27,8 +33,11 @@ interface LandingPageProps {
 
 export default function LandingPage({ autoOpenJoin = false }: LandingPageProps) {
   const { roomId } = useParams<{ roomId: string }>();
+  const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(autoOpenJoin);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profile, setProfile] = useState<UserProfile>(() => getSavedUserProfile());
   const [joinCode, setJoinCode] = useState(roomId || '');
   const [publicRooms, setPublicRooms] = useState<RoomSummary[]>([]);
   const [recentRooms, setRecentRooms] = useState<
@@ -46,21 +55,32 @@ export default function LandingPage({ autoOpenJoin = false }: LandingPageProps) 
     let active = true;
 
     async function loadRooms() {
-      // 1. Load active public lobby rooms
       try {
         const res = await fetch('/api/rooms/public');
         if (res.ok) {
           const data = await res.json();
           if (active) setPublicRooms(data.rooms || []);
         }
-      } catch {
-        // Ignore transient offline errors
-      }
+      } catch {}
 
-      // 2. Hydrate recently joined rooms from localStorage with live room status
       const saved = getRecentRooms();
+      const myUserId = getOrCreateUserId();
+      const myEmail = getSavedEmail();
+      let serverMyRooms: RoomSummary[] = [];
+      try {
+        const myRes = await fetch(
+          `/api/rooms/my?userId=${encodeURIComponent(myUserId)}&email=${encodeURIComponent(myEmail)}`
+        );
+        if (myRes.ok) {
+          const myData = await myRes.json();
+          serverMyRooms = myData.rooms || [];
+        }
+      } catch {}
+
       const hydrated = await Promise.all(
         saved.map(async (entry) => {
+          const fromMy = serverMyRooms.find((r) => r.id === entry.id);
+          if (fromMy) return { ...entry, liveSummary: fromMy };
           try {
             const res = await fetch(`/api/rooms/${encodeURIComponent(entry.id)}`);
             if (!res.ok) return { ...entry, liveSummary: null };
@@ -71,6 +91,19 @@ export default function LandingPage({ autoOpenJoin = false }: LandingPageProps) 
           }
         })
       );
+
+      const seenIds = new Set(hydrated.map((r) => r.id));
+      for (const sr of serverMyRooms) {
+        if (!seenIds.has(sr.id)) {
+          hydrated.push({
+            id: sr.id,
+            name: sr.name,
+            joinedAt: sr.createdAt,
+            role: 'guest',
+            liveSummary: sr,
+          });
+        }
+      }
       if (active) setRecentRooms(hydrated);
     }
 
@@ -80,7 +113,7 @@ export default function LandingPage({ autoOpenJoin = false }: LandingPageProps) 
       active = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [profile.email]);
 
   function handleQuickJoin(code: string) {
     setJoinCode(code);
@@ -93,93 +126,151 @@ export default function LandingPage({ autoOpenJoin = false }: LandingPageProps) 
   }
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#070b12] text-slate-100">
-      {/* Subtle sports stadium pitch & floodlight backdrop */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="stadium-grid absolute inset-0 opacity-70" />
-        <div className="animate-pulse-glow absolute -top-48 left-1/4 h-[520px] w-[520px] rounded-full bg-emerald-500/15 blur-[130px]" />
-        <div className="animate-pulse-glow absolute -top-40 right-1/4 h-[460px] w-[460px] rounded-full bg-cyan-500/12 blur-[130px]" />
-        <div className="absolute bottom-0 left-1/2 h-[320px] w-[900px] -translate-x-1/2 rounded-full bg-emerald-600/8 blur-[140px]" />
+    <div className="flex min-h-screen bg-[#313338] text-[#f2f3f5]">
+      {/* Far-left Discord Server Rail */}
+      <ServerRail
+        onOpenCreate={() => setCreateOpen(true)}
+        onOpenJoin={() => {
+          setJoinCode('');
+          setJoinOpen(true);
+        }}
+      />
 
-        {/* Subtle stadium center-circle geometry */}
-        <svg
-          className="absolute left-1/2 top-24 h-[680px] w-[1100px] -translate-x-1/2 opacity-[0.06]"
-          viewBox="0 0 1100 680"
-          fill="none"
-        >
-          <rect x="40" y="40" width="1020" height="600" rx="28" stroke="#34d399" strokeWidth="1.5" />
-          <line x1="550" y1="40" x2="550" y2="640" stroke="#34d399" strokeWidth="1.5" />
-          <circle cx="550" cy="340" r="110" stroke="#34d399" strokeWidth="1.5" />
-          <circle cx="550" cy="340" r="8" fill="#34d399" />
-          <rect x="40" y="190" width="140" height="300" stroke="#34d399" strokeWidth="1.5" />
-          <rect x="920" y="190" width="140" height="300" stroke="#34d399" strokeWidth="1.5" />
-        </svg>
-      </div>
+      {/* Discord Left Navigation Sidebar */}
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-black/30 bg-[#2b2d31] md:flex">
+        <div className="flex h-12 items-center justify-between border-b border-black/30 px-4">
+          <span className="font-malayalam truncate text-lg font-bold text-white">കേറിവാട മക്കളെ</span>
+          <span className="rounded bg-[#5865f2]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#949cf7]">
+            Live
+          </span>
+        </div>
 
-      {/* Top Navigation */}
-      <header className="relative z-10 mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/20">
-            <Tv className="h-5 w-5 stroke-[2.4]" />
+        <div className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
+          <div className="space-y-1">
+            <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#949ba4]">
+              Lobby
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#dbdee1] transition hover:bg-[#35373c] hover:text-white"
+            >
+              <Plus className="h-4 w-4 text-[#23a55a]" />
+              Create Server
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setJoinCode('');
+                setJoinOpen(true);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#dbdee1] transition hover:bg-[#35373c] hover:text-white"
+            >
+              <Compass className="h-4 w-4 text-[#949cf7]" />
+              Join by Code / Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#dbdee1] transition hover:bg-[#35373c] hover:text-white"
+            >
+              <User className="h-4 w-4 text-[#f0b232]" />
+              Edit Profile
+            </button>
           </div>
-          <div>
-            <span className="font-display text-xl font-bold tracking-tight text-white">ArenaSync</span>
-            <span className="ml-2 hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300 sm:inline-block">
-              Live Watch Party
+
+          {recentRooms.length > 0 && (
+            <div className="space-y-1">
+              <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#949ba4]">
+                Your Servers ({recentRooms.length})
+              </div>
+              {recentRooms.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => navigate(`/room/${entry.id}`)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[#b5bac1] transition hover:bg-[#35373c] hover:text-white"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Hash className="h-3.5 w-3.5 shrink-0 text-[#949ba4]" />
+                    <span className="truncate">{entry.liveSummary?.name || entry.name}</span>
+                  </span>
+                  {entry.liveSummary && entry.liveSummary.participantCount > 0 && (
+                    <span className="rounded-full bg-[#23a55a]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#23a55a]">
+                      {entry.liveSummary.participantCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Discord Bottom-Left User Profile Dock */}
+        <UserDock profile={profile} onOpenProfile={() => setProfileOpen(true)} />
+      </aside>
+
+      {/* Main Content Stage */}
+      <div className="relative flex flex-1 flex-col overflow-y-auto bg-[#313338]">
+        {/* Top Bar */}
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-black/30 bg-[#313338]/95 px-5 backdrop-blur-sm">
+          <div className="flex items-center gap-2">
+            <Hash className="h-4 w-4 text-[#949ba4]" />
+            <span className="text-sm font-bold text-white">welcome</span>
+            <span className="hidden text-xs text-[#949ba4] sm:inline">
+              • Watch together, voice &amp; video calls, Spotify &amp; screen share
             </span>
           </div>
-        </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => {
-              setJoinCode('');
-              setJoinOpen(true);
-            }}
-            className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/10"
-          >
-            Join a Room
-          </button>
-          <button
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
-          >
-            <Plus className="h-4 w-4 stroke-[2.5]" />
-            Create Party
-          </button>
-        </div>
-      </header>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2b2d31] px-3 py-1.5 text-xs font-semibold text-[#dbdee1] transition hover:bg-[#3f4147] hover:text-white"
+            >
+              <Avatar
+                name={profile.displayName || 'Me'}
+                color={profile.avatarColor}
+                avatarUrl={profile.avatarUrl}
+                size="xs"
+                online
+                presence={profile.presence}
+              />
+              <span className="hidden sm:inline">{profile.displayName || 'Set Profile'}</span>
+            </button>
 
-      {/* Hero Section */}
-      <main className="relative z-10 mx-auto max-w-7xl px-6 pb-20 pt-10 lg:pt-16">
-        <div className="grid items-center gap-12 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-medium text-emerald-300 backdrop-blur-sm">
-              <Radio className="h-3.5 w-3.5 animate-pulse" />
+            <button
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865f2] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#4752c4]"
+            >
+              <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+              Create Server
+            </button>
+          </div>
+        </header>
+
+        {/* Hero Section */}
+        <main className="mx-auto w-full max-w-5xl flex-1 px-6 pb-16 pt-12 lg:pt-16">
+          <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#5865f2]/40 bg-[#5865f2]/15 px-3.5 py-1.5 text-xs font-medium text-[#b8c0ff]">
+              <Radio className="h-3.5 w-3.5 animate-pulse text-[#23a55a]" />
               Real-Time Playback Sync • WebRTC Video Calls • 60fps Screen Share
             </div>
 
-            <h1 className="font-display mt-6 text-4xl font-bold leading-[1.08] tracking-tight text-white sm:text-6xl">
-              Every Match.{' '}
-              <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">
-                Better Together.
+            <h1 className="mt-7 inline-block rounded-3xl border border-white/10 bg-[#2b2d31] px-8 py-5 shadow-2xl">
+              <span className="font-malayalam bg-gradient-to-r from-[#8ea1ff] via-[#5865f2] to-[#23a55a] bg-clip-text text-5xl font-bold leading-tight tracking-wide text-transparent sm:text-7xl">
+                കേറിവാട മക്കളെ
               </span>
             </h1>
 
-            <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
-              Launch a private stadium suite for your friends in seconds. Synchronize live streams down to the
-              millisecond, jump into crystal-clear WebRTC voice and video calls, share your screen when broadcasters
-              block embeds, and celebrate every goal in real-time chat.
-            </p>
-
             {/* Two Primary CTA Buttons */}
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
               <button
                 onClick={() => setCreateOpen(true)}
-                className="group inline-flex items-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 px-7 py-4 text-base font-bold text-slate-950 shadow-xl shadow-emerald-500/25 transition-all hover:-translate-y-0.5 hover:shadow-emerald-500/40"
+                className="group inline-flex items-center gap-2.5 rounded-xl bg-[#5865f2] px-7 py-3.5 text-sm font-bold text-white shadow-xl shadow-[#5865f2]/25 transition-all hover:-translate-y-0.5 hover:bg-[#4752c4] sm:text-base"
               >
-                <Play className="h-5 w-5 fill-slate-950" />
-                Create Watch Party
+                <Play className="h-5 w-5 fill-white" />
+                Create Room
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
               </button>
 
@@ -188,220 +279,143 @@ export default function LandingPage({ autoOpenJoin = false }: LandingPageProps) 
                   setJoinCode('');
                   setJoinOpen(true);
                 }}
-                className="inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-white/5 px-7 py-4 text-base font-semibold text-white backdrop-blur-md transition-all hover:-translate-y-0.5 hover:border-cyan-400/40 hover:bg-white/10"
+                className="inline-flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#2b2d31] px-7 py-3.5 text-sm font-semibold text-white transition-all hover:-translate-y-0.5 hover:bg-[#383a40] sm:text-base"
               >
-                <Users className="h-5 w-5 text-cyan-400" />
+                <Users className="h-5 w-5 text-[#23a55a]" />
                 Join a Room
               </button>
             </div>
-
-            {/* Feature Pills */}
-            <div className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
-                { icon: Zap, label: 'Synced Playback', desc: 'Host-locked drift control' },
-                { icon: Video, label: 'WebRTC Calls', desc: 'Multi-cam + active speaker' },
-                { icon: MonitorUp, label: 'Screen Share', desc: 'Bypass embed blocks' },
-                { icon: MessageSquare, label: 'Live Chat', desc: 'Discord-style reactions' },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded-xl border border-white/10 bg-[#0d1422]/70 p-3.5 backdrop-blur-sm transition hover:border-white/20"
-                >
-                  <item.icon className="h-4 w-4 text-emerald-400" />
-                  <div className="mt-2 text-xs font-semibold text-white">{item.label}</div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">{item.desc}</div>
-                </div>
-              ))}
-            </div>
           </div>
 
-          {/* Right Live Broadcast Preview Card */}
-          <div className="lg:col-span-5">
-            <div className="relative rounded-3xl border border-white/10 bg-[#0c1320]/90 p-4 shadow-2xl shadow-black/60 backdrop-blur-xl">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-pulse" />
-                  <span className="text-xs font-semibold tracking-wide text-slate-200">
-                    MATCHDAY SUITE • ROOM AR7X-92KM
-                  </span>
-                </div>
-                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                  Synced • 8ms
-                </span>
-              </div>
-
-              {/* Mock Broadcast Frame */}
-              <div className="relative mt-3 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#0e1f26] via-[#09131d] to-[#0b101b] p-5">
-                <div className="flex items-center justify-between">
-                  <span className="rounded-md bg-black/50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                    88&apos; • 2nd Half
-                  </span>
-                  <span className="rounded-md bg-black/50 px-2.5 py-1 font-mono-code text-xs font-semibold text-white">
-                    MCI 2 — 2 ARS
-                  </span>
-                </div>
-
-                <div className="my-8 flex flex-col items-center text-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/15 text-emerald-300 shadow-lg shadow-emerald-500/20">
-                    <Play className="h-6 w-6 fill-emerald-300" />
+          {/* Your Servers & Open Servers */}
+          {(recentRooms.length > 0 || publicRooms.length > 0) && (
+            <section className="mt-14 grid gap-6 lg:grid-cols-2">
+              {recentRooms.length > 0 && (
+                <div className="rounded-2xl border border-black/30 bg-[#2b2d31] p-5 shadow-lg">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-[#dbdee1]">
+                      Your Rooms (Servers)
+                    </h2>
+                    <span className="text-xs text-[#949ba4]">{recentRooms.length} saved</span>
                   </div>
-                  <p className="mt-3 text-sm font-semibold text-white">Shared Broadcast Stage</p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Direct MP4, HLS (.m3u8), YouTube, or 60fps Tab Screen Share
-                  </p>
-                </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { name: 'Alex (Host)', color: '#10b981', speaking: true },
-                    { name: 'Maya', color: '#3b82f6', speaking: false },
-                    { name: 'Liam', color: '#f59e0b', speaking: false },
-                  ].map((friend) => (
-                    <div
-                      key={friend.name}
-                      className={`flex items-center gap-2 rounded-xl border bg-black/40 p-2 ${
-                        friend.speaking ? 'border-emerald-400/60' : 'border-white/10'
-                      }`}
-                    >
-                      <Avatar name={friend.name} color={friend.color} size="xs" isSpeaking={friend.speaking} />
-                      <span className="truncate text-[11px] font-medium text-slate-200">{friend.name}</span>
+                  <div className="mt-4 space-y-2.5">
+                    {recentRooms.map((entry) => {
+                      const isLive = Boolean(entry.liveSummary);
+                      return (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-3 rounded-xl bg-[#1e1f22] px-4 py-3 transition hover:bg-[#232428]"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-sm font-semibold text-white">
+                                {entry.liveSummary?.name || entry.name}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  isLive
+                                    ? 'bg-[#23a55a]/15 text-[#23a55a]'
+                                    : 'bg-white/5 text-[#949ba4]'
+                                }`}
+                              >
+                                {isLive ? `${entry.liveSummary?.participantCount ?? 0} online • Open` : 'Offline'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2 text-xs text-[#949ba4]">
+                              <span className="font-mono-code text-[#dbdee1]">{entry.id}</span>
+                              <span>•</span>
+                              <span>{entry.role === 'host' ? 'Host' : 'Member'}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {isLive && (
+                              <button
+                                onClick={() => handleQuickJoin(entry.id)}
+                                className="rounded-lg bg-[#5865f2] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#4752c4]"
+                              >
+                                Enter
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleRemoveRecent(entry.id)}
+                              className="rounded-lg p-1.5 text-[#949ba4] transition hover:bg-white/10 hover:text-[#f23f43]"
+                              title="Remove from list"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {publicRooms.length > 0 && (
+                <div className="rounded-2xl border border-black/30 bg-[#2b2d31] p-5 shadow-lg">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Globe className="h-4 w-4 text-[#23a55a]" />
+                      <h2 className="text-sm font-bold uppercase tracking-wider text-[#dbdee1]">
+                        Open Servers
+                      </h2>
                     </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-3 flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5 text-xs text-slate-300">
-                <span>Maya: &quot;WHAT A STRIKE!! 🔥⚽&quot;</span>
-                <span className="font-mono-code text-[10px] text-slate-500">Just now</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Recently Joined Rooms & Active Public Rooms */}
-        {(recentRooms.length > 0 || publicRooms.length > 0) && (
-          <section className="mt-16 grid gap-8 lg:grid-cols-2">
-            {/* Recently Joined Rooms */}
-            {recentRooms.length > 0 && (
-              <div className="rounded-2xl border border-white/10 bg-[#0c1320]/80 p-6 backdrop-blur-md">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-emerald-400" />
-                    <h2 className="text-base font-bold text-white">Recently Joined Rooms</h2>
+                    <span className="text-xs text-[#23a55a]">{publicRooms.length} active</span>
                   </div>
-                  <span className="text-xs text-slate-400">{recentRooms.length} saved</span>
-                </div>
 
-                <div className="mt-4 space-y-2.5">
-                  {recentRooms.map((entry) => {
-                    const isLive = Boolean(entry.liveSummary);
-                    return (
+                  <div className="mt-4 space-y-2.5">
+                    {publicRooms.map((room) => (
                       <div
-                        key={entry.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070b12]/70 px-4 py-3 transition hover:border-white/20"
+                        key={room.id}
+                        className="flex items-center justify-between gap-3 rounded-xl bg-[#1e1f22] px-4 py-3 transition hover:bg-[#232428]"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold text-white">
-                              {entry.liveSummary?.name || entry.name}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                isLive
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-slate-800 text-slate-400'
-                              }`}
-                            >
-                              {isLive ? `${entry.liveSummary?.participantCount ?? 0} online` : 'Ended'}
+                            <span className="truncate text-sm font-semibold text-white">{room.name}</span>
+                            <span className="font-mono-code rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-[#dbdee1]">
+                              {room.id}
                             </span>
                           </div>
-                          <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
-                            <span className="font-mono-code text-slate-300">{entry.id}</span>
-                            <span>•</span>
-                            <span>{entry.role === 'host' ? 'Host' : 'Viewer'}</span>
+                          <div className="mt-1 flex items-center gap-2 text-xs text-[#949ba4]">
+                            {room.participantsPreview.length > 0 && (
+                              <div className="flex -space-x-1.5">
+                                {room.participantsPreview.slice(0, 4).map((p) => (
+                                  <Avatar key={p.id} name={p.name} color={p.avatarColor} size="xs" />
+                                ))}
+                              </div>
+                            )}
+                            <span>
+                              Host: {room.hostName} • {room.participantCount}{' '}
+                              {room.participantCount === 1 ? 'friend' : 'friends'} online
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          {isLive && (
-                            <button
-                              onClick={() => handleQuickJoin(entry.id)}
-                              className="rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:text-slate-950"
-                            >
-                              Rejoin
-                            </button>
-                          )}
-                          <button
-                            onClick={() => handleRemoveRecent(entry.id)}
-                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white/10 hover:text-rose-400"
-                            title="Remove from recent"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          onClick={() => handleQuickJoin(room.id)}
+                          className="shrink-0 rounded-lg bg-[#23a55a] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1e8e4c]"
+                        >
+                          Join
+                        </button>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Active Public Rooms */}
-            {publicRooms.length > 0 && (
-              <div className="rounded-2xl border border-white/10 bg-[#0c1320]/80 p-6 backdrop-blur-md">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Globe className="h-4 w-4 text-cyan-400" />
-                    <h2 className="text-base font-bold text-white">Active Open Watch Parties</h2>
+                    ))}
                   </div>
-                  <span className="text-xs text-emerald-300">{publicRooms.length} live</span>
                 </div>
+              )}
+            </section>
+          )}
+        </main>
 
-                <div className="mt-4 space-y-2.5">
-                  {publicRooms.map((room) => (
-                    <div
-                      key={room.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070b12]/70 px-4 py-3 transition hover:border-cyan-500/40"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-white">{room.name}</span>
-                          <span className="font-mono-code rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">
-                            {room.id}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
-                          {room.participantsPreview.length > 0 && (
-                            <div className="flex -space-x-1.5">
-                              {room.participantsPreview.slice(0, 4).map((p) => (
-                                <Avatar key={p.id} name={p.name} color={p.avatarColor} size="xs" />
-                              ))}
-                            </div>
-                          )}
-                          <span>
-                            Host: {room.hostName} • {room.participantCount}{' '}
-                            {room.participantCount === 1 ? 'friend' : 'friends'} watching
-                          </span>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => handleQuickJoin(room.id)}
-                        className="shrink-0 rounded-lg bg-cyan-500/15 px-3.5 py-1.5 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500 hover:text-slate-950"
-                      >
-                        Join
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-      </main>
-
-      <CreateRoomModal open={createOpen} onClose={() => setCreateOpen(false)} />
-      <JoinRoomModal open={joinOpen} initialRoomCode={joinCode} onClose={() => setJoinOpen(false)} />
+        <CreateRoomModal open={createOpen} onClose={() => setCreateOpen(false)} />
+        <JoinRoomModal open={joinOpen} initialRoomCode={joinCode} onClose={() => setJoinOpen(false)} />
+        <ProfileModal
+          open={profileOpen}
+          onClose={() => setProfileOpen(false)}
+          onSaved={(updated) => setProfile(updated)}
+        />
+      </div>
     </div>
   );
 }

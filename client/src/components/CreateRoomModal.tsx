@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Globe, Lock, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Globe, Lock, Mail, ShieldCheck, Sparkles, UserCheck, X } from 'lucide-react';
 import {
   AVATAR_PALETTE,
   getOrCreateUserId,
@@ -21,7 +21,9 @@ export default function CreateRoomModal({ open, onClose }: CreateRoomModalProps)
   const [roomName, setRoomName] = useState('Champions League Watch Party');
   const [displayName, setDisplayName] = useState(getSavedDisplayName() || '');
   const [avatarColor, setAvatarColor] = useState(getSavedAvatarColor());
-  const [privacy, setPrivacy] = useState<'private' | 'public'>('private');
+  const [privacy, setPrivacy] = useState<'private' | 'public' | 'invited'>('invited');
+  const [invitedEmailsText, setInvitedEmailsText] = useState('');
+  const [allowAddedMembersAsHost, setAllowAddedMembersAsHost] = useState(true);
   const [passcode, setPasscode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -49,6 +51,11 @@ export default function CreateRoomModal({ open, onClose }: CreateRoomModalProps)
       saveDisplayName(cleanHost);
       saveAvatarColor(avatarColor);
 
+      const invitedEmails = invitedEmailsText
+        .split(/[\s,;]+/)
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+
       const res = await fetch('/api/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -58,6 +65,8 @@ export default function CreateRoomModal({ open, onClose }: CreateRoomModalProps)
           passcode: passcode.trim(),
           hostId,
           hostName: cleanHost,
+          invitedEmails,
+          allowAddedMembersAsHost,
         }),
       });
 
@@ -172,21 +181,40 @@ export default function CreateRoomModal({ open, onClose }: CreateRoomModalProps)
 
           <div>
             <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Room Privacy
+              Room Access &amp; Privacy
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={() => setPrivacy('invited')}
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  privacy === 'invited'
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
+                    : 'border-white/10 bg-[#070b12]/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                }`}
+              >
+                <UserCheck className={`mt-0.5 h-4 w-4 shrink-0 ${privacy === 'invited' ? 'text-emerald-400' : ''}`} />
+                <div>
+                  <div className="text-xs font-semibold">Added Friends</div>
+                  <div className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                    Open to added emails; can host themselves
+                  </div>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setPrivacy('private')}
-                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${privacy === 'private'
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  privacy === 'private'
                     ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
                     : 'border-white/10 bg-[#070b12]/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
-                  }`}
+                }`}
               >
                 <Lock className={`mt-0.5 h-4 w-4 shrink-0 ${privacy === 'private' ? 'text-emerald-400' : ''}`} />
                 <div>
-                  <div className="text-sm font-semibold">Private Room</div>
-                  <div className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                  <div className="text-xs font-semibold">Private Link</div>
+                  <div className="mt-0.5 text-[10px] leading-snug text-slate-400">
                     Invite link or room code only
                   </div>
                 </div>
@@ -195,20 +223,44 @@ export default function CreateRoomModal({ open, onClose }: CreateRoomModalProps)
               <button
                 type="button"
                 onClick={() => setPrivacy('public')}
-                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${privacy === 'public'
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  privacy === 'public'
                     ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
                     : 'border-white/10 bg-[#070b12]/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
-                  }`}
+                }`}
               >
                 <Globe className={`mt-0.5 h-4 w-4 shrink-0 ${privacy === 'public' ? 'text-emerald-400' : ''}`} />
                 <div>
-                  <div className="text-sm font-semibold">Open Lobby</div>
-                  <div className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                    Visible in active lobby & invite link
+                  <div className="text-xs font-semibold">Open Lobby</div>
+                  <div className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                    Visible in active lobby &amp; link
                   </div>
                 </div>
               </button>
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+              <Mail className="h-3.5 w-3.5 text-emerald-400" />
+              Add Friends by Email (Optional)
+            </label>
+            <input
+              type="text"
+              value={invitedEmailsText}
+              onChange={(e) => setInvitedEmailsText(e.target.value)}
+              placeholder="friend1@gmail.com, friend2@gmail.com"
+              className="w-full rounded-xl border border-white/10 bg-[#070b12] px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+            />
+            <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={allowAddedMembersAsHost}
+                onChange={(e) => setAllowAddedMembersAsHost(e.target.checked)}
+                className="h-4 w-4 rounded accent-emerald-500"
+              />
+              Allow added members to host &amp; stream themselves (room stays open to them)
+            </label>
           </div>
 
           <div>

@@ -1,12 +1,16 @@
+import { useState } from 'react';
 import {
   Crown,
   Globe,
   Lock,
+  Mail,
   Mic,
   MicOff,
   MonitorOff,
   MonitorUp,
+  Plus,
   Settings,
+  UserCheck,
   UserMinus,
   Video,
   VideoOff,
@@ -20,9 +24,11 @@ interface ParticipantsPanelProps {
   participants: Participant[];
   selfUserId: string;
   isHost: boolean;
-  privacy: 'private' | 'public';
+  privacy: 'private' | 'public' | 'invited';
   allowGuestPlayback: boolean;
   allowGuestScreenShare: boolean;
+  allowAddedMembersAsHost: boolean;
+  invitedEmails: string[];
   activeSpeakers: Set<string>;
   localAudioPrefs: Record<string, LocalAudioPref>;
   onToggleLocalMute: (userId: string) => void;
@@ -30,10 +36,13 @@ interface ParticipantsPanelProps {
   onKickParticipant: (targetUserId: string) => void;
   onTransferHost: (targetUserId: string) => void;
   onStopScreenShare: () => void;
+  onAddInvitedEmails: (emails: string) => Promise<void>;
+  onOpenEmailModal: () => void;
   onUpdateSettings: (settings: {
-    privacy?: 'private' | 'public';
+    privacy?: 'private' | 'public' | 'invited';
     allowGuestPlayback?: boolean;
     allowGuestScreenShare?: boolean;
+    allowAddedMembersAsHost?: boolean;
   }) => void;
 }
 
@@ -44,6 +53,8 @@ export default function ParticipantsPanel({
   privacy,
   allowGuestPlayback,
   allowGuestScreenShare,
+  allowAddedMembersAsHost,
+  invitedEmails,
   activeSpeakers,
   localAudioPrefs,
   onToggleLocalMute,
@@ -51,16 +62,84 @@ export default function ParticipantsPanel({
   onKickParticipant,
   onTransferHost,
   onStopScreenShare,
+  onAddInvitedEmails,
+  onOpenEmailModal,
   onUpdateSettings,
 }: ParticipantsPanelProps) {
+  const [newEmailsInput, setNewEmailsInput] = useState('');
+  const [addingEmails, setAddingEmails] = useState(false);
+
   const sorted = [...participants].sort((a, b) => {
     if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
     if (a.online !== b.online) return a.online ? -1 : 1;
     return a.joinedAt - b.joinedAt;
   });
 
+  const nextPrivacy =
+    privacy === 'invited' ? 'private' : privacy === 'private' ? 'public' : 'invited';
+
+  async function handleAddEmails(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newEmailsInput.trim()) return;
+    setAddingEmails(true);
+    try {
+      await onAddInvitedEmails(newEmailsInput);
+      setNewEmailsInput('');
+    } finally {
+      setAddingEmails(false);
+    }
+  }
+
   return (
     <div className="flex h-full flex-col overflow-y-auto p-4">
+      {/* Email Notification & Added Members Bar (Available to Everyone) */}
+      <div className="mb-3 rounded-xl border border-white/10 bg-[#070b12]/80 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-200">
+            Added Friends ({invitedEmails.length})
+          </span>
+          <button
+            type="button"
+            onClick={onOpenEmailModal}
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500 hover:text-slate-950"
+          >
+            <Mail className="h-3 w-3" />
+            Send Email
+          </button>
+        </div>
+
+        {invitedEmails.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {invitedEmails.map((em) => (
+              <span
+                key={em}
+                className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-slate-300"
+              >
+                {em}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={handleAddEmails} className="mt-2 flex items-center gap-1.5">
+          <input
+            type="text"
+            value={newEmailsInput}
+            onChange={(e) => setNewEmailsInput(e.target.value)}
+            placeholder="Add email to allow & co-host..."
+            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0c1320] px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+          />
+          <button
+            type="submit"
+            disabled={addingEmails || !newEmailsInput.trim()}
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40"
+          >
+            <Plus className="h-3 w-3" />
+            Add
+          </button>
+        </form>
+      </div>
+
       {/* Host Room Controls */}
       {isHost && (
         <div className="mb-4 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3.5">
@@ -71,16 +150,36 @@ export default function ParticipantsPanel({
 
           <div className="space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-300">Room Visibility</span>
+              <span className="text-slate-300">Room Access</span>
               <button
                 type="button"
-                onClick={() => onUpdateSettings({ privacy: privacy === 'private' ? 'public' : 'private' })}
+                onClick={() => onUpdateSettings({ privacy: nextPrivacy })}
                 className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#070b12] px-2.5 py-1 text-[11px] font-semibold text-white hover:border-emerald-500/40"
               >
-                {privacy === 'private' ? <Lock className="h-3 w-3 text-amber-400" /> : <Globe className="h-3 w-3 text-cyan-400" />}
-                {privacy === 'private' ? 'Private' : 'Open Lobby'}
+                {privacy === 'invited' ? (
+                  <UserCheck className="h-3 w-3 text-emerald-400" />
+                ) : privacy === 'private' ? (
+                  <Lock className="h-3 w-3 text-amber-400" />
+                ) : (
+                  <Globe className="h-3 w-3 text-cyan-400" />
+                )}
+                {privacy === 'invited'
+                  ? 'Added Friends'
+                  : privacy === 'private'
+                    ? 'Private'
+                    : 'Open Lobby'}
               </button>
             </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-2">
+              <span className="text-slate-300">Added friends can host themselves</span>
+              <input
+                type="checkbox"
+                checked={allowAddedMembersAsHost}
+                onChange={(e) => onUpdateSettings({ allowAddedMembersAsHost: e.target.checked })}
+                className="h-4 w-4 rounded accent-emerald-500"
+              />
+            </label>
 
             <label className="flex cursor-pointer items-center justify-between gap-2">
               <span className="text-slate-300">Allow guest playback & URL</span>
@@ -122,9 +221,11 @@ export default function ParticipantsPanel({
                   <Avatar
                     name={p.name}
                     color={p.avatarColor}
+                    avatarUrl={p.avatarUrl}
                     size="sm"
                     isHost={p.isHost}
                     online={p.online}
+                    presence={p.presence}
                     isSpeaking={isSpeaking}
                   />
                   <div className="min-w-0">
@@ -141,6 +242,9 @@ export default function ParticipantsPanel({
                     </div>
                     <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-400">
                       <span>{p.online ? (p.inCall ? 'In call' : 'Watching') : 'Offline'}</span>
+                      {p.customStatus && (
+                        <span className="truncate text-[#dbdee1]">• {p.customStatus}</span>
+                      )}
                       {p.isScreenSharing && (
                         <span className="inline-flex items-center gap-1 font-semibold text-cyan-300">
                           • <MonitorUp className="h-2.5 w-2.5" /> Sharing

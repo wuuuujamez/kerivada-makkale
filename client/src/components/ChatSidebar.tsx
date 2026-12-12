@@ -137,7 +137,7 @@ export default function ChatSidebar({
         </div>
         <div className="flex -space-x-1.5">
           {onlineParticipants.slice(0, 5).map((p) => (
-            <Avatar key={p.id} name={p.name} color={p.avatarColor} size="xs" isHost={p.isHost} />
+            <Avatar key={p.id} name={p.name} color={p.avatarColor} avatarUrl={p.avatarUrl} size="xs" isHost={p.isHost} />
           ))}
         </div>
       </div>
@@ -164,7 +164,8 @@ export default function ChatSidebar({
             <div key={msg.id} className="group flex items-start gap-2.5 rounded-xl px-1.5 py-1 transition hover:bg-white/[0.03]">
               <Avatar
                 name={msg.senderName || '?'}
-                color={msg.avatarColor || '#10b981'}
+                color={msg.avatarColor || '#5865f2'}
+                avatarUrl={msg.avatarUrl}
                 size="sm"
                 isHost={msg.isHost}
               />

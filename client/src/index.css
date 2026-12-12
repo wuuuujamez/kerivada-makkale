@@ -9,8 +9,8 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #070b12;
-    color: #f1f5f9;
+    background-color: #313338;
+    color: #f2f3f5;
     overflow-x: hidden;
   }
 
@@ -21,9 +21,13 @@
   .font-mono-code {
     font-family: var(--font-mono);
   }
+
+  .font-malayalam {
+    font-family: 'Manjari', 'Noto Sans Malayalam', 'Space Grotesk', sans-serif;
+  }
 }
 
-/* Custom sleek dark scrollbar */
+/* Discord-style slim dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -34,20 +38,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
-}
-
-/* Subtle stadium pitch grid & spotlight animation */
-.stadium-grid {
-  background-image:
-    linear-gradient(to right, rgba(16, 185, 129, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(16, 185, 129, 0.05) 1px, transparent 1px);
-  background-size: 64px 64px;
+  background: rgba(255, 255, 255, 0.28);
 }
 
 @keyframes floatReaction {
@@ -71,19 +67,4 @@
 
 .animate-float-reaction {
   animation: floatReaction 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes pulseGlow {
-  0%, 100% {
-    opacity: 0.55;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.9;
-    transform: scale(1.06);
-  }
-}
-
-.animate-pulse-glow {
-  animation: pulseGlow 6s ease-in-out infinite;
 }

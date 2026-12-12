@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 
 const WatchPartyRoom = lazy(() => import('./pages/WatchPartyRoom'));
+const SpotifyCallback = lazy(() => import('./pages/SpotifyCallback'));
 
 export default function App() {
   return (
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/room/:roomId" element={<WatchPartyRoom />} />
         <Route path="/join/:roomId" element={<LandingPage autoOpenJoin />} />
+        <Route path="/spotify-callback" element={<SpotifyCallback />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>

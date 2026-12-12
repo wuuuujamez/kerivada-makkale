@@ -1,4 +1,11 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.resolve(__dirname, '../data');
+const ROOMS_FILE = path.join(DATA_DIR, 'rooms.json');
 
 const ROOM_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AVATAR_COLORS = [
@@ -36,37 +43,111 @@ export class RoomManager {
   constructor() {
     this.rooms = new Map();
     this.disconnectTimers = new Map();
+    this.saveTimer = null;
+    this.loadFromDisk();
+  }
 
-    // Periodically clean up empty rooms older than 45 minutes
-    setInterval(() => {
-      const now = Date.now();
-      for (const [id, room] of this.rooms.entries()) {
-        const onlineCount = Array.from(room.participants.values()).filter((p) => p.online).length;
-        if (onlineCount === 0 && now - room.lastActivityAt > 45 * 60 * 1000) {
-          this.rooms.delete(id);
-        }
+  loadFromDisk() {
+    try {
+      if (!fs.existsSync(ROOMS_FILE)) return;
+      const raw = fs.readFileSync(ROOMS_FILE, 'utf8');
+      if (!raw) return;
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return;
+
+      for (const item of list) {
+        if (!item?.id) continue;
+        const room = {
+          ...item,
+          participants: new Map(),
+          kickedUsers: new Set(Array.isArray(item.kickedUsers) ? item.kickedUsers : []),
+          invitedEmails: new Set(Array.isArray(item.invitedEmails) ? item.invitedEmails : []),
+          memberIds: new Set(Array.isArray(item.memberIds) ? item.memberIds : []),
+          screenShare: {
+            active: false,
+            sharerId: null,
+            sharerName: null,
+            sharerSocketId: null,
+            startedAt: null,
+          },
+          messages: Array.isArray(item.messages) ? item.messages.slice(-150) : [],
+        };
+        this.rooms.set(room.id, room);
       }
-    }, 5 * 60 * 1000);
+    } catch {
+      // Ignore corrupt/empty disk state
+    }
+  }
+
+  scheduleSave() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.saveToDisk();
+    }, 300);
+  }
+
+  saveToDisk() {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const serializable = Array.from(this.rooms.values()).map((room) => ({
+        id: room.id,
+        name: room.name,
+        privacy: room.privacy,
+        passcode: room.passcode,
+        hostId: room.hostId,
+        hostName: room.hostName,
+        createdAt: room.createdAt,
+        lastActivityAt: room.lastActivityAt,
+        allowGuestPlayback: room.allowGuestPlayback,
+        allowGuestScreenShare: room.allowGuestScreenShare,
+        allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+        invitedEmails: Array.from(room.invitedEmails),
+        memberIds: Array.from(room.memberIds),
+        kickedUsers: Array.from(room.kickedUsers),
+        mediaState: room.mediaState,
+        spotifyState: room.spotifyState,
+        messages: room.messages.slice(-150),
+      }));
+      fs.writeFileSync(ROOMS_FILE, JSON.stringify(serializable, null, 2), 'utf8');
+    } catch {
+      // Ignore disk write failures on read-only filesystems
+    }
   }
 
   normalizeRoomId(rawId) {
     return (rawId || '').trim().toUpperCase();
   }
 
-  createRoom({ name, privacy = 'private', passcode = '', hostId, hostName }) {
+  createRoom({
+    name,
+    privacy = 'private',
+    passcode = '',
+    hostId,
+    hostName,
+    invitedEmails = [],
+    allowAddedMembersAsHost = true,
+  }) {
     let id = generateRoomCode();
     while (this.rooms.has(id)) {
       id = generateRoomCode();
     }
 
-    const cleanName = (name || '').trim() || 'Matchday Watch Party';
+    const cleanName = (name || '').trim() || 'Matchday Room';
     const cleanPasscode = (passcode || '').trim();
+    const cleanEmails = new Set(
+      (Array.isArray(invitedEmails) ? invitedEmails : [])
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    );
+    const normalizedPrivacy =
+      privacy === 'public' ? 'public' : privacy === 'invited' ? 'invited' : 'private';
     const now = Date.now();
 
     const room = {
       id,
       name: cleanName.slice(0, 60),
-      privacy: privacy === 'public' ? 'public' : 'private',
+      privacy: normalizedPrivacy,
       passcode: cleanPasscode || null,
       hostId,
       hostName: (hostName || 'Host').trim().slice(0, 32),
@@ -74,6 +155,9 @@ export class RoomManager {
       lastActivityAt: now,
       allowGuestPlayback: false,
       allowGuestScreenShare: true,
+      allowAddedMembersAsHost: Boolean(allowAddedMembersAsHost),
+      invitedEmails: cleanEmails,
+      memberIds: new Set(hostId ? [hostId] : []),
       participants: new Map(),
       kickedUsers: new Set(),
       mediaState: {
@@ -109,18 +193,26 @@ export class RoomManager {
         {
           id: crypto.randomUUID(),
           type: 'system',
-          text: `Room "${cleanName.slice(0, 60)}" created. Share the invite link to bring friends in!`,
+          text: `Room "${cleanName.slice(0, 60)}" created. This room stays open like a server—share the link anytime!`,
           timestamp: now,
         },
       ],
     };
 
     this.rooms.set(id, room);
+    this.scheduleSave();
     return room;
   }
 
   getRoom(rawId) {
     return this.rooms.get(this.normalizeRoomId(rawId)) || null;
+  }
+
+  deleteRoom(rawId) {
+    const id = this.normalizeRoomId(rawId);
+    const deleted = this.rooms.delete(id);
+    if (deleted) this.scheduleSave();
+    return deleted;
   }
 
   getComputedTime(mediaState) {
@@ -140,6 +232,9 @@ export class RoomManager {
       socketId: p.socketId,
       name: p.name,
       avatarColor: p.avatarColor,
+      avatarUrl: p.avatarUrl || '',
+      customStatus: p.customStatus || '',
+      presence: p.presence || 'online',
       isHost: p.isHost,
       micOn: p.micOn,
       camOn: p.camOn,
@@ -158,6 +253,10 @@ export class RoomManager {
       name: room.name,
       privacy: room.privacy,
       hasPasscode: Boolean(room.passcode),
+      requiresEmailInvite: room.privacy === 'invited' && room.invitedEmails.size > 0,
+      allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+      invitedCount: room.invitedEmails.size,
+      hostId: room.hostId,
       hostName: room.hostName,
       participantCount: onlineParticipants.length,
       participantsPreview: onlineParticipants.slice(0, 6).map((p) => ({
@@ -183,6 +282,8 @@ export class RoomManager {
       hostId: room.hostId,
       allowGuestPlayback: room.allowGuestPlayback,
       allowGuestScreenShare: room.allowGuestScreenShare,
+      allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+      invitedEmails: Array.from(room.invitedEmails),
       participants: Array.from(room.participants.values()).map((p) => this.serializeParticipant(p)),
       mediaState: {
         ...room.mediaState,
@@ -199,11 +300,21 @@ export class RoomManager {
     const list = [];
     for (const room of this.rooms.values()) {
       if (room.privacy === 'public') {
-        const onlineCount = Array.from(room.participants.values()).filter((p) => p.online).length;
-        // Show public rooms that have at least 1 online participant or were created in the last 10 mins
-        if (onlineCount > 0 || Date.now() - room.createdAt < 10 * 60 * 1000) {
-          list.push(this.serializeRoomSummary(room));
-        }
+        list.push(this.serializeRoomSummary(room));
+      }
+    }
+    return list.sort((a, b) => b.participantCount - a.participantCount || b.createdAt - a.createdAt);
+  }
+
+  listRoomsForUser({ userId = '', email = '' }) {
+    const cleanEmail = email.trim().toLowerCase();
+    const list = [];
+    for (const room of this.rooms.values()) {
+      const isCreator = Boolean(userId && room.hostId === userId);
+      const isMember = Boolean(userId && room.memberIds?.has(userId));
+      const isInvited = Boolean(cleanEmail && room.invitedEmails.has(cleanEmail));
+      if (isCreator || isMember || isInvited) {
+        list.push(this.serializeRoomSummary(room));
       }
     }
     return list.sort((a, b) => b.participantCount - a.participantCount || b.createdAt - a.createdAt);
@@ -220,6 +331,7 @@ export class RoomManager {
       room.messages = room.messages.slice(-200);
     }
     room.lastActivityAt = Date.now();
+    this.scheduleSave();
     return entry;
   }
 
@@ -242,13 +354,11 @@ export class RoomManager {
       const participant = room.participants.get(userId);
       if (participant && !participant.online) {
         room.participants.delete(userId);
-        // Reassign host if original host left permanently and someone else is online
+        // Reassign active session host if original host left and someone else is online
         if (participant.isHost) {
           const nextOnline = Array.from(room.participants.values()).find((p) => p.online);
           if (nextOnline) {
             nextOnline.isHost = true;
-            room.hostId = nextOnline.id;
-            room.hostName = nextOnline.name;
             onRemoved(participant, nextOnline);
             return;
           }

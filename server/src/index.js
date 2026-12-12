@@ -7,6 +7,7 @@ import cors from 'cors';
 import { Server } from 'socket.io';
 import { RoomManager, pickAvatarColor } from './roomManager.js';
 import { analyzeStreamUrl } from './urlChecker.js';
+import { normalizeEmailList, sendRoomEmail } from './emailService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -85,15 +86,111 @@ app.get('/api/rooms/public', (_req, res) => {
   res.json({ rooms: roomManager.listPublicRooms() });
 });
 
+app.get('/api/rooms/my', (req, res) => {
+  const userId = String(req.query.userId || '');
+  const email = String(req.query.email || '');
+  res.json({ rooms: roomManager.listRoomsForUser({ userId, email }) });
+});
+
 app.post('/api/rooms', (req, res) => {
-  const { name, privacy, passcode, hostId, hostName } = req.body || {};
+  const { name, privacy, passcode, hostId, hostName, invitedEmails, allowAddedMembersAsHost } = req.body || {};
   if (!hostId) {
     return res.status(400).json({ error: 'hostId is required' });
   }
-  const room = roomManager.createRoom({ name, privacy, passcode, hostId, hostName });
+  const cleanEmails = normalizeEmailList(invitedEmails);
+  const room = roomManager.createRoom({
+    name,
+    privacy,
+    passcode,
+    hostId,
+    hostName,
+    invitedEmails: cleanEmails,
+    allowAddedMembersAsHost: allowAddedMembersAsHost !== false,
+  });
   res.status(201).json({
     room: roomManager.serializeRoomSummary(room),
   });
+});
+
+app.post('/api/rooms/:roomId/invite-emails', (req, res) => {
+  const room = roomManager.getRoom(req.params.roomId);
+  if (!room) {
+    return res.status(404).json({ error: 'Room not found.' });
+  }
+  const newEmails = normalizeEmailList(req.body?.emails);
+  for (const email of newEmails) {
+    room.invitedEmails.add(email);
+  }
+  roomManager.scheduleSave();
+  const list = Array.from(room.invitedEmails);
+  io.to(room.id).emit('room-settings-updated', {
+    privacy: room.privacy,
+    allowGuestPlayback: room.allowGuestPlayback,
+    allowGuestScreenShare: room.allowGuestScreenShare,
+    allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+    invitedEmails: list,
+  });
+  res.json({ ok: true, invitedEmails: list });
+});
+
+app.post('/api/rooms/:roomId/send-email', async (req, res) => {
+  const room = roomManager.getRoom(req.params.roomId);
+  if (!room) {
+    return res.status(404).json({ error: 'Room not found.' });
+  }
+  const { recipients, subject, message, roomUrl, senderName } = req.body || {};
+  const targetList =
+    Array.isArray(recipients) && recipients.length > 0
+      ? recipients
+      : typeof recipients === 'string' && recipients.trim()
+        ? recipients
+        : Array.from(room.invitedEmails);
+
+  try {
+    const result = await sendRoomEmail({
+      recipients: targetList,
+      subject,
+      message,
+      roomName: room.name,
+      roomUrl,
+      senderName,
+    });
+
+    // Also add emailed recipients to invitedEmails so they can open/host the room
+    for (const email of result.sentTo) {
+      room.invitedEmails.add(email);
+    }
+    io.to(room.id).emit('room-settings-updated', {
+      privacy: room.privacy,
+      allowGuestPlayback: room.allowGuestPlayback,
+      allowGuestScreenShare: room.allowGuestScreenShare,
+      allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+      invitedEmails: Array.from(room.invitedEmails),
+    });
+
+    const sysMsg = roomManager.addMessage(room, {
+      type: 'system',
+      text: `${senderName || 'Someone'} prepared/sent an email invite to ${result.sentTo.length} ${result.sentTo.length === 1 ? 'person' : 'people'}.`,
+    });
+    io.to(room.id).emit('chat-message', sysMsg);
+
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to send email.' });
+  }
+});
+
+app.delete('/api/rooms/:roomId', (req, res) => {
+  const room = roomManager.getRoom(req.params.roomId);
+  if (!room) {
+    return res.status(404).json({ error: 'Room not found.' });
+  }
+  const userId = String(req.query.userId || req.body?.userId || '');
+  if (room.hostId !== userId) {
+    return res.status(403).json({ error: 'Only the room creator can delete this server.' });
+  }
+  roomManager.deleteRoom(room.id);
+  res.json({ ok: true });
 });
 
 app.get('/api/rooms/:roomId', (req, res) => {
@@ -143,7 +240,7 @@ io.on('connection', (socket) => {
   let activeRoomId = null;
   let activeUserId = null;
 
-  socket.on('join-room', ({ roomId, userId, name, avatarColor, passcode }, ack) => {
+  socket.on('join-room', ({ roomId, userId, name, avatarColor, avatarUrl, customStatus, presence, passcode, email }, ack) => {
     const room = roomManager.getRoom(roomId);
     if (!room) {
       return ack?.({ ok: false, error: 'Room not found. It may have expired or the code is incorrect.' });
@@ -157,10 +254,23 @@ io.on('connection', (socket) => {
       return ack?.({ ok: false, error: 'You were removed from this watch party by the host.' });
     }
 
-    const isRoomHost = room.hostId === userId;
-    if (room.passcode && !isRoomHost && (passcode || '').trim() !== room.passcode) {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const isAddedMember = Boolean(cleanEmail && room.invitedEmails.has(cleanEmail));
+    const isCreatorHost = room.hostId === userId;
+
+    if (room.privacy === 'invited' && room.invitedEmails.size > 0 && !isCreatorHost && !isAddedMember) {
+      return ack?.({
+        ok: false,
+        error: 'This room is open only to added members. Enter the email address you were added with.',
+        requiresEmailInvite: true,
+      });
+    }
+
+    if (room.passcode && !isCreatorHost && !isAddedMember && (passcode || '').trim() !== room.passcode) {
       return ack?.({ ok: false, error: 'Invalid room passcode.', requiresPasscode: true });
     }
+
+    const isRoomHost = isCreatorHost || (isAddedMember && room.allowAddedMembersAsHost);
 
     roomManager.cancelDisconnectTimer(room.id, userId);
 
@@ -172,11 +282,19 @@ io.on('connection', (socket) => {
     const existing = room.participants.get(userId);
     const isReconnecting = Boolean(existing);
 
+    const validAvatarUrl =
+      typeof avatarUrl === 'string' && avatarUrl.startsWith('data:image/') && avatarUrl.length < 400_000
+        ? avatarUrl
+        : existing?.avatarUrl || '';
+
     const participant = {
       id: userId,
       socketId: socket.id,
       name: cleanName,
       avatarColor: avatarColor || existing?.avatarColor || pickAvatarColor(userId + cleanName),
+      avatarUrl: validAvatarUrl,
+      customStatus: typeof customStatus === 'string' ? customStatus.trim().slice(0, 60) : existing?.customStatus || '',
+      presence: presence === 'idle' || presence === 'dnd' ? presence : 'online',
       isHost: isRoomHost,
       micOn: existing ? existing.micOn : false,
       camOn: existing ? existing.camOn : false,
@@ -188,10 +306,12 @@ io.on('connection', (socket) => {
     };
 
     room.participants.set(userId, participant);
+    room.memberIds.add(userId);
     room.lastActivityAt = Date.now();
-    if (isRoomHost) {
+    if (isCreatorHost) {
       room.hostName = cleanName;
     }
+    roomManager.scheduleSave();
 
     // Send full state to joining socket
     ack?.({
@@ -236,12 +356,46 @@ io.on('connection', (socket) => {
       senderId: sender.id,
       senderName: sender.name,
       avatarColor: sender.avatarColor,
+      avatarUrl: sender.avatarUrl || '',
       isHost: sender.isHost,
       text: cleanText,
       ...(validImage ? { imageUrl: validImage } : {}),
     });
 
     io.to(room.id).emit('chat-message', msg);
+  });
+
+  socket.on('update-profile', ({ name, avatarColor, avatarUrl, customStatus, presence }) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room) return;
+    const participant = room.participants.get(activeUserId);
+    if (!participant) return;
+
+    if (typeof name === 'string' && name.trim()) {
+      participant.name = name.trim().slice(0, 32);
+      if (room.hostId === activeUserId) {
+        room.hostName = participant.name;
+      }
+    }
+    if (typeof avatarColor === 'string' && avatarColor) {
+      participant.avatarColor = avatarColor;
+    }
+    if (typeof avatarUrl === 'string') {
+      participant.avatarUrl =
+        avatarUrl.startsWith('data:image/') && avatarUrl.length < 400_000 ? avatarUrl : '';
+    }
+    if (typeof customStatus === 'string') {
+      participant.customStatus = customStatus.trim().slice(0, 60);
+    }
+    if (presence === 'online' || presence === 'idle' || presence === 'dnd') {
+      participant.presence = presence;
+    }
+
+    io.to(room.id).emit('participants-updated', {
+      participants: Array.from(room.participants.values()).map((p) => roomManager.serializeParticipant(p)),
+      hostId: room.hostId,
+    });
   });
 
   socket.on('live-reaction', ({ emoji }) => {
@@ -426,12 +580,17 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('update-room-settings', ({ privacy, allowGuestPlayback, allowGuestScreenShare }) => {
+  socket.on('update-room-settings', ({ name, privacy, allowGuestPlayback, allowGuestScreenShare, allowAddedMembersAsHost, invitedEmails }) => {
     if (!activeRoomId || !activeUserId) return;
     const room = roomManager.getRoom(activeRoomId);
-    if (!room || room.hostId !== activeUserId) return;
+    if (!room) return;
+    const actor = room.participants.get(activeUserId);
+    if (!actor?.isHost && room.hostId !== activeUserId) return;
 
-    if (privacy === 'public' || privacy === 'private') {
+    if (typeof name === 'string' && name.trim()) {
+      room.name = name.trim().slice(0, 60);
+    }
+    if (privacy === 'public' || privacy === 'private' || privacy === 'invited') {
       room.privacy = privacy;
     }
     if (typeof allowGuestPlayback === 'boolean') {
@@ -440,11 +599,21 @@ io.on('connection', (socket) => {
     if (typeof allowGuestScreenShare === 'boolean') {
       room.allowGuestScreenShare = allowGuestScreenShare;
     }
+    if (typeof allowAddedMembersAsHost === 'boolean') {
+      room.allowAddedMembersAsHost = allowAddedMembersAsHost;
+    }
+    if (Array.isArray(invitedEmails)) {
+      room.invitedEmails = new Set(normalizeEmailList(invitedEmails));
+    }
+    roomManager.scheduleSave();
 
     io.to(room.id).emit('room-settings-updated', {
+      name: room.name,
       privacy: room.privacy,
       allowGuestPlayback: room.allowGuestPlayback,
       allowGuestScreenShare: room.allowGuestScreenShare,
+      allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+      invitedEmails: Array.from(room.invitedEmails),
     });
   });
 

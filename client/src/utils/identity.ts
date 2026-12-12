@@ -1,19 +1,21 @@
-import { RecentRoomEntry } from '../types/watchParty';
+import { RecentRoomEntry, UserProfile } from '../types/watchParty';
 
 const USER_ID_KEY = 'arenasync_session_user_id';
 const DISPLAY_NAME_KEY = 'arenasync_display_name';
+const USER_EMAIL_KEY = 'arenasync_user_email';
 const AVATAR_COLOR_KEY = 'arenasync_avatar_color';
+const USER_PROFILE_KEY = 'arenasync_user_profile';
 const RECENT_ROOMS_KEY = 'arenasync_recent_rooms';
 
 export const AVATAR_PALETTE = [
-  '#10b981',
-  '#3b82f6',
-  '#f59e0b',
-  '#ec4899',
+  '#5865f2',
+  '#23a55a',
+  '#f0b232',
+  '#eb459e',
   '#8b5cf6',
   '#06b6d4',
   '#f97316',
-  '#14b8a6',
+  '#ed4245',
 ];
 
 export function getOrCreateUserId(): string {
@@ -37,6 +39,17 @@ export function saveDisplayName(name: string): void {
   }
 }
 
+export function getSavedEmail(): string {
+  return localStorage.getItem(USER_EMAIL_KEY) || '';
+}
+
+export function saveEmail(email: string): void {
+  const clean = email.trim().toLowerCase();
+  if (clean) {
+    localStorage.setItem(USER_EMAIL_KEY, clean);
+  }
+}
+
 export function getSavedAvatarColor(): string {
   let color = localStorage.getItem(AVATAR_COLOR_KEY);
   if (!color) {
@@ -48,6 +61,56 @@ export function getSavedAvatarColor(): string {
 
 export function saveAvatarColor(color: string): void {
   localStorage.setItem(AVATAR_COLOR_KEY, color);
+}
+
+export function getSavedUserProfile(): UserProfile {
+  const fallbackName = getSavedDisplayName();
+  const fallbackColor = getSavedAvatarColor();
+  const fallbackEmail = getSavedEmail();
+  try {
+    const raw = localStorage.getItem(USER_PROFILE_KEY);
+    if (!raw) {
+      return {
+        displayName: fallbackName,
+        username: fallbackName ? fallbackName.toLowerCase().replace(/[^a-z0-9_]/g, '') : '',
+        bio: '',
+        customStatus: '',
+        presence: 'online',
+        avatarColor: fallbackColor,
+        avatarUrl: '',
+        email: fallbackEmail,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    return {
+      displayName: parsed.displayName ?? fallbackName,
+      username: parsed.username ?? '',
+      bio: parsed.bio ?? '',
+      customStatus: parsed.customStatus ?? '',
+      presence: parsed.presence || 'online',
+      avatarColor: parsed.avatarColor || fallbackColor,
+      avatarUrl: parsed.avatarUrl || '',
+      email: parsed.email ?? fallbackEmail,
+    };
+  } catch {
+    return {
+      displayName: fallbackName,
+      username: '',
+      bio: '',
+      customStatus: '',
+      presence: 'online',
+      avatarColor: fallbackColor,
+      avatarUrl: '',
+      email: fallbackEmail,
+    };
+  }
+}
+
+export function saveUserProfile(profile: UserProfile): void {
+  localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(profile));
+  if (profile.displayName.trim()) saveDisplayName(profile.displayName);
+  if (profile.avatarColor) saveAvatarColor(profile.avatarColor);
+  if (profile.email.trim()) saveEmail(profile.email);
 }
 
 export function getRecentRooms(): RecentRoomEntry[] {

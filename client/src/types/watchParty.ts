@@ -8,11 +8,27 @@ export type SourceType =
   | 'iframe'
   | 'blocked';
 
+export type PresenceStatus = 'online' | 'idle' | 'dnd';
+
+export interface UserProfile {
+  displayName: string;
+  username: string;
+  bio: string;
+  customStatus: string;
+  presence: PresenceStatus;
+  avatarColor: string;
+  avatarUrl?: string;
+  email: string;
+}
+
 export interface Participant {
   id: string;
   socketId: string;
   name: string;
   avatarColor: string;
+  avatarUrl?: string;
+  customStatus?: string;
+  presence?: PresenceStatus;
   isHost: boolean;
   micOn: boolean;
   camOn: boolean;
@@ -52,6 +68,7 @@ export interface ChatMessage {
   senderId?: string;
   senderName?: string;
   avatarColor?: string;
+  avatarUrl?: string;
   isHost?: boolean;
   text: string;
   imageUrl?: string;
@@ -77,11 +94,13 @@ export interface SpotifyState {
 export interface RoomState {
   id: string;
   name: string;
-  privacy: 'private' | 'public';
+  privacy: 'private' | 'public' | 'invited';
   hasPasscode: boolean;
   hostId: string;
   allowGuestPlayback: boolean;
   allowGuestScreenShare: boolean;
+  allowAddedMembersAsHost?: boolean;
+  invitedEmails?: string[];
   participants: Participant[];
   mediaState: MediaState;
   screenShare: ScreenShareState;
@@ -93,8 +112,11 @@ export interface RoomState {
 export interface RoomSummary {
   id: string;
   name: string;
-  privacy: 'private' | 'public';
+  privacy: 'private' | 'public' | 'invited';
   hasPasscode: boolean;
+  requiresEmailInvite?: boolean;
+  allowAddedMembersAsHost?: boolean;
+  invitedCount?: number;
   hostName: string;
   participantCount: number;
   participantsPreview: Array<{
