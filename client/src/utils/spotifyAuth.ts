@@ -90,7 +90,11 @@ function generateRandomString(length: number): string {
   return out;
 }
 
-export async function startSpotifyOAuth(clientId: string, returnPath: string): Promise<void> {
+export async function startSpotifyOAuth(
+  clientId: string,
+  returnPath: string,
+  loginHint?: string
+): Promise<void> {
   const cleanId = clientId.trim();
   if (!cleanId) {
     throw new Error('Spotify Client ID is required.');
@@ -114,6 +118,9 @@ export async function startSpotifyOAuth(clientId: string, returnPath: string): P
     scope: SPOTIFY_SCOPES,
     show_dialog: 'true',
   });
+  if (loginHint?.trim()) {
+    params.set('login_hint', loginHint.trim());
+  }
 
   window.location.href = `https://accounts.spotify.com/authorize?${params.toString()}`;
 }

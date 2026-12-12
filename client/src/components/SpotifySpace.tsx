@@ -124,6 +124,7 @@ export default function SpotifySpace({
   const [auth, setAuth] = useState<StoredSpotifyAuth | null>(() => getSavedSpotifyAuth());
   const [showSetup, setShowSetup] = useState(false);
   const [clientIdInput, setClientIdInput] = useState(() => getSavedSpotifyClientId());
+  const [spotifyEmailInput, setSpotifyEmailInput] = useState('');
   const [copiedRedirect, setCopiedRedirect] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -494,7 +495,7 @@ export default function SpotifySpace({
       return;
     }
     try {
-      await startSpotifyOAuth(id, window.location.pathname);
+      await startSpotifyOAuth(id, window.location.pathname, spotifyEmailInput.trim() || undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start Spotify login.');
     }
@@ -697,10 +698,10 @@ export default function SpotifySpace({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-white">
-                Link Spotify with your Google Account
+                Connect Spotify (Email & Password or Google)
               </div>
               <div className="mt-0.5 text-[11px] text-[#949ba4]">
-                Sign in once to keep your Spotify connected, search any song, and play music for everyone.
+                Sign in with your Spotify Email ID & password or Google account on Spotify&apos;s official login page to stay logged in and play full tracks.
               </div>
             </div>
 
@@ -711,19 +712,33 @@ export default function SpotifySpace({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#1DB954] px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-[#1ed760]"
               >
                 <Music className="h-3.5 w-3.5" />
-                Connect Spotify (Google)
+                Sign in with Email / Google
               </button>
 
               <a
-                href="https://accounts.spotify.com/en/login"
+                href="https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-xl bg-[#2b2d31] px-3 py-2 text-xs font-medium text-[#dbdee1] transition hover:bg-[#383a40]"
+                title="Open Spotify's official Email & Password login page"
               >
-                Browser Login
+                Email & Password Login
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <input
+              type="email"
+              value={spotifyEmailInput}
+              onChange={(e) => setSpotifyEmailInput(e.target.value)}
+              placeholder="Spotify Email ID (optional — pre-fills Spotify login)..."
+              className="min-w-[220px] flex-1 rounded-lg bg-black/40 px-3 py-1.5 text-xs text-white placeholder-[#949ba4] outline-none focus:ring-2 focus:ring-[#1DB954]"
+            />
+            <span className="text-[10px] text-[#949ba4]">
+              Password is entered securely on accounts.spotify.com
+            </span>
           </div>
 
           {showSetup && (
@@ -773,7 +788,7 @@ export default function SpotifySpace({
                   disabled={!clientIdInput.trim()}
                   className="rounded-lg bg-[#1DB954] px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-[#1ed760] disabled:opacity-40"
                 >
-                  Continue with Google / Spotify
+                  Continue to Spotify Login (Email / Google)
                 </button>
               </div>
             </div>
