@@ -22,12 +22,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
 
       - name: Install & build client
         run: |
@@ -39,7 +41,7 @@ jobs:
         env:
           SERVER_URL: ${{ github.event.inputs.server_url }}
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ -n "$SERVER_URL" ]; then
             node -e '
               const fs = require("fs");
