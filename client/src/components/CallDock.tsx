@@ -293,31 +293,33 @@ export function VideoTilesGrid({
       }
     >
       <div
-        className={`grid gap-2.5 ${
-          compact
-            ? 'grid-cols-2'
-            : wide
-              ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
-              : 'grid-cols-2'
-        }`}
+        className={
+          wide
+            ? 'flex h-full flex-wrap items-center justify-center gap-3'
+            : 'grid grid-cols-2 gap-2.5'
+        }
       >
         {callParticipants.map((participant) => {
           const isSelf = participant.id === selfUserId;
           const stream = isSelf ? localMediaStream : remoteCameraStreams[participant.socketId] || null;
           const localPref = localAudioPrefs[participant.id] ?? { muted: false, volume: 1 };
           return (
-            <VideoTile
+            <div
               key={participant.id}
-              participant={participant}
-              stream={stream}
-              isSelf={isSelf}
-              isSpeaking={activeSpeakers.has(participant.id)}
-              deafened={deafened}
-              connectionState={isSelf ? undefined : peerStatuses[participant.socketId]}
-              localAudioPref={localPref}
-              onToggleLocalMute={() => onToggleLocalMute(participant.id)}
-              onChangeLocalVolume={(vol) => onChangeLocalVolume(participant.id, vol)}
-            />
+              className={wide ? 'w-[165px] sm:w-[205px] md:w-[225px]' : 'w-full'}
+            >
+              <VideoTile
+                participant={participant}
+                stream={stream}
+                isSelf={isSelf}
+                isSpeaking={activeSpeakers.has(participant.id)}
+                deafened={deafened}
+                connectionState={isSelf ? undefined : peerStatuses[participant.socketId]}
+                localAudioPref={localPref}
+                onToggleLocalMute={() => onToggleLocalMute(participant.id)}
+                onChangeLocalVolume={(vol) => onChangeLocalVolume(participant.id, vol)}
+              />
+            </div>
           );
         })}
       </div>

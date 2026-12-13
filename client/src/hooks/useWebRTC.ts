@@ -627,21 +627,36 @@ export function useWebRTC({
   const toggleMic = useCallback(async () => {
     startBackgroundAudioKeepAlive();
     if (!inCallRef.current) {
-      await joinCall();
-      return;
+      await joinCall({ startMuted: true });
     }
     const stream = localMediaRef.current;
     if (!stream || stream.getAudioTracks().length === 0) {
-      // Attempt to acquire mic track if user previously joined listen-only
+      // Attempt to acquire mic track with echo cancellation & AI noise cancellation
       try {
-        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const track = audioStream.getAudioTracks()[0];
-        if (!localMediaRef.current) {
-          localMediaRef.current = new MediaStream([track]);
-          setLocalMediaStream(localMediaRef.current);
+        const audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const rawTrack = audioStream.getAudioTracks()[0];
+        if (!rawTrack) return;
+
+        if (!rawMediaRef.current) {
+          rawMediaRef.current = new MediaStream([rawTrack]);
         } else {
-          localMediaRef.current.addTrack(track);
+          rawMediaRef.current.addTrack(rawTrack);
         }
+
+        const pipeline = await createNoiseSuppressionPipeline(audioStream, noiseCancellationRef.current);
+        noisePipelineRef.current?.destroy();
+        noisePipelineRef.current = pipeline;
+        setAiNoiseActive(pipeline.isAiActive);
+
+        const processedTrack = pipeline.processedStream.getAudioTracks()[0] || rawTrack;
+        const existingVideoTracks = localMediaRef.current ? localMediaRef.current.getVideoTracks() : [];
+        const updated = new MediaStream([processedTrack, ...existingVideoTracks]);
+        localMediaRef.current = updated;
+        setLocalMediaStream(updated);
+
+        if (deafenedRef.current) setDeafened(false);
         setMicOn(true);
         setPermissionNotice(null);
         socket?.emit('media-status', { micOn: true, camOn });
@@ -786,8 +801,13 @@ export function useWebRTC({
   }, [onSystemToast]);
 
   const toggleCam = useCallback(async () => {
+    startBackgroundAudioKeepAlive();
     if (!inCallRef.current) {
-      await joinCall();
+      await joinCall({ startMuted: true });
+      const enabled = await enableCameraHardware();
+      if (enabled) {
+        socket?.emit('media-status', { micOn: false, camOn: true });
+      }
       return;
     }
 

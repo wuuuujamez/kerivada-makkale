@@ -59,6 +59,7 @@ import ServerRail from '../components/ServerRail';
 import CreateRoomModal from '../components/CreateRoomModal';
 import JoinRoomModal from '../components/JoinRoomModal';
 import UserDock from '../components/UserDock';
+import Avatar from '../components/Avatar';
 import ProfileModal from '../components/ProfileModal';
 
 interface LocationState {
@@ -211,8 +212,7 @@ export default function WatchPartyRoom({
           setRoomPreview(data.room);
           if (
             ((data.room.hasPasscode && !navState.passcode) ||
-              (data.room.requiresEmailInvite && !email.trim()) ||
-              (!email.trim() && !navState.justCreated)) &&
+              (data.room.requiresEmailInvite && !email.trim())) &&
             !navState.justCreated
           ) {
             setEntered(false);
@@ -656,7 +656,7 @@ export default function WatchPartyRoom({
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Your Email {roomPreview?.requiresEmailInvite ? '(Required)' : '(Auto-adds you to this server)'}
+                Your Email {roomPreview?.requiresEmailInvite ? '(Required)' : '(Optional)'}
               </label>
               <input
                 type="email"
@@ -849,6 +849,23 @@ export default function WatchPartyRoom({
 
             <button
               type="button"
+              onClick={() => setProfileOpen(true)}
+              title="Edit your profile"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-[#5865f2]/60 hover:text-white"
+            >
+              <Avatar
+                name={userProfile.displayName || displayName || 'Me'}
+                color={userProfile.avatarColor || avatarColor}
+                avatarUrl={userProfile.avatarUrl}
+                size="xs"
+                online
+                presence={userProfile.presence}
+              />
+              <span className="hidden md:inline">Profile</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleLeaveRoom}
               className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500 hover:text-white"
             >
@@ -932,8 +949,8 @@ export default function WatchPartyRoom({
                     </div>
                   </div>
 
-                  {/* Primary Call Window when Share Screen / Stream is minimized */}
-                  <div className="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2b2d31]">
+                  {/* Primary Call Window filling the central area */}
+                  <div className="flex flex-1 flex-col justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#2b2d31]">
                     <VideoTilesGrid
                       participants={participants}
                       selfUserId={selfUserId}

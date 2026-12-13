@@ -192,7 +192,20 @@ export default function LandingPage({
     };
   }, [profile.email]);
 
-  function handleEnterServerDirect(serverId: string) {
+  async function handleEnterServerDirect(serverId: string) {
+    const cached = getRecentRooms().find((r) => r.id.toUpperCase() === serverId.toUpperCase());
+    if (cached) {
+      try {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(serverId)}`);
+        if (res.status === 404) {
+          await fetch('/api/rooms/restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rooms: [cached], userId: getOrCreateUserId() }),
+          }).catch(() => {});
+        }
+      } catch {}
+    }
     if (profile.displayName.trim()) {
       navigate(`/room/${serverId}`, {
         state: {
@@ -531,14 +544,12 @@ export default function LandingPage({
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            {isLive && (
-                              <button
-                                onClick={() => handleEnterServerDirect(entry.id)}
-                                className="rounded-lg bg-[#5865f2] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#4752c4]"
-                              >
-                                Enter
-                              </button>
-                            )}
+                            <button
+                              onClick={() => handleEnterServerDirect(entry.id)}
+                              className="rounded-lg bg-[#5865f2] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#4752c4]"
+                            >
+                              {isLive ? 'Enter' : 'Open'}
+                            </button>
                             <button
                               type="button"
                               onClick={(e) => handleOpenContextMenu(e, summary)}

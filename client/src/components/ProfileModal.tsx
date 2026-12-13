@@ -82,7 +82,7 @@ export default function ProfileModal({ open, onClose, onSaved }: ProfileModalPro
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-white/10 bg-[#313338] shadow-2xl">
+      <div className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-[#313338] shadow-2xl">
         <div className="flex items-center justify-between border-b border-black/30 bg-[#2b2d31] px-6 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#5865f2] text-white">
