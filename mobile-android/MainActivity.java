@@ -1,7 +1,10 @@
 package com.kerivada.makkale;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,12 +23,48 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQUEST_CODE = 4201;
     private volatile boolean callActive = false;
+    private volatile String currentRoomName = "Watch Party";
+    private volatile boolean currentMicOn = false;
+    private volatile boolean currentDeafened = false;
+
+    private final BroadcastReceiver callActionReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getStringExtra(CallKeepAliveService.EXTRA_ACTION);
+            if (action == null) return;
+            if ("disconnect".equals(action)) {
+                callActive = false;
+            }
+            dispatchToWebView(action);
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureWebView();
         requestNeededPermissionsIfMissing(false);
+        ContextCompat.registerReceiver(
+            this,
+            callActionReceiver,
+            new IntentFilter(CallKeepAliveService.BROADCAST_CALL_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        );
+    }
+
+    private void dispatchToWebView(String action) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        final WebView wv = getBridge().getWebView();
+        final String safeAction = "toggle-mic".equals(action) ? "toggle-mic" : "disconnect";
+        wv.post(() -> {
+            wv.onResume();
+            wv.resumeTimers();
+            wv.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('android-call-action',{detail:'" + safeAction + "'}))",
+                null
+            );
+        });
     }
 
     private void configureWebView() {
@@ -61,6 +100,9 @@ public class MainActivity extends BridgeActivity {
         Intent svcIntent = new Intent(this, CallKeepAliveService.class);
         if (active) {
             svcIntent.setAction(CallKeepAliveService.ACTION_START);
+            svcIntent.putExtra(CallKeepAliveService.EXTRA_ROOM_NAME, currentRoomName);
+            svcIntent.putExtra(CallKeepAliveService.EXTRA_MIC_ON, currentMicOn);
+            svcIntent.putExtra(CallKeepAliveService.EXTRA_DEAFENED, currentDeafened);
             try {
                 ContextCompat.startForegroundService(this, svcIntent);
             } catch (Exception ignored) {
@@ -102,6 +144,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        try {
+            unregisterReceiver(callActionReceiver);
+        } catch (Exception ignored) {
+        }
         callActive = false;
         updateForegroundService(false);
         super.onDestroy();
@@ -120,6 +166,22 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void setCallActive(final boolean active) {
             callActive = active;
+            runOnUiThread(() -> updateForegroundService(active));
+        }
+
+        @JavascriptInterface
+        public void setCallState(
+            final boolean active,
+            final String serverName,
+            final boolean micOn,
+            final boolean deafened
+        ) {
+            callActive = active;
+            if (serverName != null && !serverName.trim().isEmpty()) {
+                currentRoomName = serverName.trim();
+            }
+            currentMicOn = micOn;
+            currentDeafened = deafened;
             runOnUiThread(() -> updateForegroundService(active));
         }
 

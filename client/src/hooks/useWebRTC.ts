@@ -5,6 +5,7 @@ import { createNoiseSuppressionPipeline, NoiseSuppressionPipeline } from '../uti
 import {
   startBackgroundAudioKeepAlive,
   stopBackgroundAudioKeepAlive,
+  syncWebCallNotification,
   updateBackgroundMediaSession,
 } from '../utils/backgroundAudio';
 
@@ -67,6 +68,7 @@ interface StreamMeta {
 interface UseWebRTCParams {
   socket: Socket | null;
   roomId: string;
+  roomName?: string;
   selfUserId: string;
   participants: Participant[];
   screenShare: ScreenShareState;
@@ -77,6 +79,7 @@ interface UseWebRTCParams {
 export function useWebRTC({
   socket,
   roomId,
+  roomName,
   selfUserId,
   participants,
   screenShare,
@@ -1029,8 +1032,9 @@ export function useWebRTC({
     }
   }, [socket, onSystemToast, stopMusicAudioShare, renegotiateAllPeers]);
 
-  // Keep audio & mic alive in mobile background via silent keepalive + MediaSession + visibility resume
+  // Keep audio & mic alive in mobile background via silent keepalive + Android notification bar + MediaSession
   useEffect(() => {
+    const label = roomName || roomId;
     if (inCall) {
       startBackgroundAudioKeepAlive();
     } else {
@@ -1039,15 +1043,40 @@ export function useWebRTC({
 
     updateBackgroundMediaSession({
       active: inCall,
-      roomName: roomId,
+      roomName: label,
       micOn,
+      deafened,
       onToggleMic: toggleMic,
+      onLeaveCall: leaveCall,
     });
+    syncWebCallNotification({
+      active: inCall,
+      roomName: label,
+      roomId,
+      micOn,
+      deafened,
+    });
+
+    const handleAndroidCallAction = (e: Event) => {
+      const action = (e as CustomEvent<string>).detail;
+      if (action === 'toggle-mic') {
+        toggleMic();
+      } else if (action === 'disconnect') {
+        leaveCall();
+      }
+    };
 
     const handleVisibility = () => {
       if (inCall) {
         startBackgroundAudioKeepAlive();
       }
+      syncWebCallNotification({
+        active: inCall,
+        roomName: label,
+        roomId,
+        micOn,
+        deafened,
+      });
       noisePipelineRef.current?.resume();
       if (document.visibilityState === 'visible') {
         if (socket && !socket.connected) {
@@ -1063,6 +1092,7 @@ export function useWebRTC({
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('android-call-action', handleAndroidCallAction);
 
     // Heartbeat while in call so mobile OS doesn't suspend WebAudio / Mic in background
     const keepAliveInterval = inCall
@@ -1075,12 +1105,13 @@ export function useWebRTC({
     return () => {
       if (keepAliveInterval) clearInterval(keepAliveInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('android-call-action', handleAndroidCallAction);
       if (!inCall) {
         stopBackgroundAudioKeepAlive();
-        updateBackgroundMediaSession({ active: false, roomName: roomId, micOn: false });
+        updateBackgroundMediaSession({ active: false, roomName: label, micOn: false });
       }
     };
-  }, [inCall, micOn, roomId, socket, toggleMic]);
+  }, [inCall, micOn, deafened, roomId, roomName, socket, toggleMic, leaveCall, sendOfferToPeer]);
 
   // Cleanup all streams & connections on unmount
   useEffect(() => {

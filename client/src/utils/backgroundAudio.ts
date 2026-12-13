@@ -116,19 +116,82 @@ export function stopBackgroundAudioKeepAlive(): void {
     } catch {}
     keepAliveCtx = null;
   }
+  syncWebCallNotification({ active: false, roomName: '', micOn: false, deafened: false });
+}
+
+export async function syncWebCallNotification({
+  active,
+  roomName,
+  roomId,
+  micOn,
+  deafened,
+}: {
+  active: boolean;
+  roomName: string;
+  roomId?: string;
+  micOn: boolean;
+  deafened: boolean;
+}): Promise<void> {
+  // Native APK uses CallKeepAliveService notification bar instead
+  if (typeof window === 'undefined' || (window as any).AndroidBackground) return;
+  if (!('serviceWorker' in navigator) || typeof Notification === 'undefined') return;
+  if (Notification.permission !== 'granted') return;
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg) return;
+    const tag = 'kerivada-active-call';
+
+    if (!active || document.visibilityState === 'visible') {
+      const existing = await reg.getNotifications({ tag });
+      existing.forEach((n) => n.close());
+      return;
+    }
+
+    const status = deafened
+      ? 'Deafened • Tap to return to server'
+      : micOn
+        ? 'Mic ON • Speaker Active in Background'
+        : 'Mic Muted • Speaker Active in Background';
+
+    await reg.showNotification(`Voice Connected • ${roomName || 'Watch Party'}`, {
+      body: status,
+      icon: '/app-logo.jpg',
+      badge: '/app-logo.jpg',
+      tag,
+      silent: true,
+      requireInteraction: true,
+      data: { url: roomId ? `/room/${roomId}` : '/' },
+    } as NotificationOptions);
+  } catch {
+    // Ignore unsupported SW notification options
+  }
 }
 
 export function updateBackgroundMediaSession({
   active,
   roomName,
   micOn,
+  deafened = false,
   onToggleMic,
+  onLeaveCall,
 }: {
   active: boolean;
   roomName: string;
   micOn: boolean;
+  deafened?: boolean;
   onToggleMic?: () => void;
+  onLeaveCall?: () => void;
 }): void {
+  try {
+    const bridge = (window as any).AndroidBackground;
+    if (bridge?.setCallState) {
+      bridge.setCallState(active, roomName || 'Watch Party', micOn, deafened);
+    } else {
+      bridge?.setCallActive?.(active);
+    }
+  } catch {}
+
   if (!('mediaSession' in navigator)) return;
 
   if (!active) {
@@ -142,9 +205,10 @@ export function updateBackgroundMediaSession({
   try {
     if (typeof MediaMetadata !== 'undefined') {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: roomName || 'കേറിവാട മക്കളെ',
-        artist: micOn ? 'Voice & Speaker Active (Mic ON)' : 'Voice & Speaker Active (Mic Muted)',
-        album: 'കേറിവാട മക്കളെ Watch Party',
+        title: `Voice Connected • ${roomName || 'Watch Party'}`,
+        artist: deafened ? 'Deafened' : micOn ? 'Mic ON • Speaker Active' : 'Mic Muted • Speaker Active',
+        album: 'kerivada makkale',
+        artwork: [{ src: '/app-logo.jpg', sizes: '512x512', type: 'image/jpeg' }],
       });
     }
     navigator.mediaSession.playbackState = 'playing';
@@ -152,6 +216,9 @@ export function updateBackgroundMediaSession({
     if (onToggleMic) {
       navigator.mediaSession.setActionHandler('play', () => onToggleMic());
       navigator.mediaSession.setActionHandler('pause', () => onToggleMic());
+    }
+    if (onLeaveCall) {
+      navigator.mediaSession.setActionHandler('stop', () => onLeaveCall());
     }
   } catch {
     // Ignore unsupported MediaSession actions

@@ -416,6 +416,7 @@ export default function WatchPartyRoom({
   const webrtc = useWebRTC({
     socket,
     roomId: roomMeta?.id || roomId,
+    roomName: roomMeta?.name || roomPreview?.name || roomId,
     selfUserId,
     participants,
     screenShare,

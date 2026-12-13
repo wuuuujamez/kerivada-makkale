@@ -22,15 +22,27 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 public class CallKeepAliveService extends Service {
-    public static final String CHANNEL_ID = "kerivada_voice_channel";
+    public static final String CHANNEL_ID = "kerivada_voice_channel_v2";
     public static final int NOTIFICATION_ID = 101;
     public static final String ACTION_START = "com.kerivada.makkale.ACTION_START_CALL_SERVICE";
     public static final String ACTION_STOP = "com.kerivada.makkale.ACTION_STOP_CALL_SERVICE";
+    public static final String ACTION_TOGGLE_MIC = "com.kerivada.makkale.ACTION_TOGGLE_MIC";
+    public static final String ACTION_DISCONNECT = "com.kerivada.makkale.ACTION_DISCONNECT";
+    public static final String BROADCAST_CALL_ACTION = "com.kerivada.makkale.CALL_ACTION";
+
+    public static final String EXTRA_ROOM_NAME = "room_name";
+    public static final String EXTRA_MIC_ON = "mic_on";
+    public static final String EXTRA_DEAFENED = "deafened";
+    public static final String EXTRA_ACTION = "call_action";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
+
+    private String currentRoomName = "Watch Party";
+    private boolean currentMicOn = false;
+    private boolean currentDeafened = false;
 
     @Override
     public void onCreate() {
@@ -41,16 +53,43 @@ public class CallKeepAliveService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            releaseAudioFocus();
-            releaseLocks();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } else {
-                stopForeground(true);
-            }
-            stopSelf();
+        String action = intent != null ? intent.getAction() : null;
+
+        if (ACTION_STOP.equals(action)) {
+            stopServiceCleanly();
             return START_NOT_STICKY;
+        }
+
+        if (ACTION_TOGGLE_MIC.equals(action)) {
+            Intent br = new Intent(BROADCAST_CALL_ACTION);
+            br.setPackage(getPackageName());
+            br.putExtra(EXTRA_ACTION, "toggle-mic");
+            sendBroadcast(br);
+            return START_STICKY;
+        }
+
+        if (ACTION_DISCONNECT.equals(action)) {
+            Intent br = new Intent(BROADCAST_CALL_ACTION);
+            br.setPackage(getPackageName());
+            br.putExtra(EXTRA_ACTION, "disconnect");
+            sendBroadcast(br);
+            stopServiceCleanly();
+            return START_NOT_STICKY;
+        }
+
+        if (intent != null) {
+            if (intent.hasExtra(EXTRA_ROOM_NAME)) {
+                String rn = intent.getStringExtra(EXTRA_ROOM_NAME);
+                if (rn != null && !rn.trim().isEmpty()) {
+                    currentRoomName = rn.trim();
+                }
+            }
+            if (intent.hasExtra(EXTRA_MIC_ON)) {
+                currentMicOn = intent.getBooleanExtra(EXTRA_MIC_ON, false);
+            }
+            if (intent.hasExtra(EXTRA_DEAFENED)) {
+                currentDeafened = intent.getBooleanExtra(EXTRA_DEAFENED, false);
+            }
         }
 
         acquireLocks();
@@ -73,6 +112,17 @@ public class CallKeepAliveService extends Service {
         }
 
         return START_STICKY;
+    }
+
+    private void stopServiceCleanly() {
+        releaseAudioFocus();
+        releaseLocks();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+        stopSelf();
     }
 
     @Override
@@ -131,11 +181,14 @@ public class CallKeepAliveService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "Voice & Audio Background Call",
-                NotificationManager.IMPORTANCE_LOW
+                "Voice Connected Call Bar",
+                NotificationManager.IMPORTANCE_DEFAULT
             );
-            channel.setDescription("Keeps your microphone and speaker active when minimized");
+            channel.setDescription("Discord-style persistent call controls while minimized or screen off");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
             channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -144,22 +197,43 @@ public class CallKeepAliveService extends Service {
     }
 
     private Notification buildNotification() {
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, openIntent, piFlags);
+
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, openIntent, piFlags);
+
+        Intent muteIntent = new Intent(this, CallKeepAliveService.class);
+        muteIntent.setAction(ACTION_TOGGLE_MIC);
+        PendingIntent mutePending = PendingIntent.getService(this, 1, muteIntent, piFlags);
+
+        Intent disconnectIntent = new Intent(this, CallKeepAliveService.class);
+        disconnectIntent.setAction(ACTION_DISCONNECT);
+        PendingIntent disconnectPending = PendingIntent.getService(this, 2, disconnectIntent, piFlags);
+
+        String statusText = currentDeafened
+            ? "Deafened • Tap to return to call"
+            : currentMicOn
+                ? "Mic ON • Speaker Active"
+                : "Mic Muted • Speaker Active";
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("kerivada makkale")
-            .setContentText("Voice & speaker active in background")
+            .setContentTitle("Voice Connected • " + currentRoomName)
+            .setContentText(statusText)
+            .setSubText("kerivada makkale")
             .setSmallIcon(getApplicationInfo().icon)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(contentIntent)
+            .addAction(0, currentMicOn ? "Mute" : "Unmute", mutePending)
+            .addAction(0, "Disconnect", disconnectPending)
             .build();
     }
 
