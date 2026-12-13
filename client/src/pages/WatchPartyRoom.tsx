@@ -210,11 +210,7 @@ export default function WatchPartyRoom({
           setLookupError(data.error || 'Watch party room not found.');
         } else {
           setRoomPreview(data.room);
-          if (
-            ((data.room.hasPasscode && !navState.passcode) ||
-              (data.room.requiresEmailInvite && !email.trim())) &&
-            !navState.justCreated
-          ) {
+          if (data.room.hasPasscode && !navState.passcode && !navState.justCreated) {
             setEntered(false);
           }
         }
@@ -652,19 +648,6 @@ export default function WatchPartyRoom({
                   />
                 ))}
               </div>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Your Email {roomPreview?.requiresEmailInvite ? '(Required)' : '(Optional)'}
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@gmail.com"
-                className="w-full rounded-xl border border-white/10 bg-[#070b12] px-4 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
-              />
             </div>
 
             {roomPreview?.hasPasscode && (

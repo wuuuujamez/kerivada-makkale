@@ -263,19 +263,6 @@ export default function JoinRoomModal({ open, initialRoomCode = '', onClose }: J
             </div>
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Your Email {preview?.requiresEmailInvite ? '(Required for this room)' : '(Optional — unlocks co-host if added)'}
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@gmail.com"
-              className="w-full rounded-xl border border-white/10 bg-[#070b12] px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20"
-            />
-          </div>
-
           {preview?.hasPasscode && (
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">

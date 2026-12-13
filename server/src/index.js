@@ -364,16 +364,9 @@ io.on('connection', (socket) => {
     }
 
     const cleanEmail = (email || '').trim().toLowerCase();
-    const isAddedMember = Boolean(cleanEmail && room.invitedEmails.has(cleanEmail));
+    const isExistingMember = Boolean(room.memberIds?.has(userId));
+    const isAddedMember = Boolean(isExistingMember || (cleanEmail && room.invitedEmails.has(cleanEmail)));
     const isCreatorHost = room.hostId === userId;
-
-    if (room.privacy === 'invited' && room.invitedEmails.size > 0 && !isCreatorHost && !isAddedMember) {
-      return ack?.({
-        ok: false,
-        error: 'This room is open only to added members. Enter the email address you were added with.',
-        requiresEmailInvite: true,
-      });
-    }
 
     if (room.passcode && !isCreatorHost && !isAddedMember && (passcode || '').trim() !== room.passcode) {
       return ack?.({ ok: false, error: 'Invalid room passcode.', requiresPasscode: true });

@@ -385,7 +385,7 @@ export class RoomManager {
       name: room.name,
       privacy: room.privacy,
       hasPasscode: Boolean(room.passcode),
-      requiresEmailInvite: room.privacy === 'invited' && room.invitedEmails.size > 0,
+      requiresEmailInvite: false,
       allowAddedMembersAsHost: room.allowAddedMembersAsHost,
       invitedCount: room.invitedEmails.size,
       hostId: room.hostId,

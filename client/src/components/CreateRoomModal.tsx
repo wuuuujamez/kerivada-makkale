@@ -21,7 +21,7 @@ export default function CreateRoomModal({ open, onClose }: CreateRoomModalProps)
   const [roomName, setRoomName] = useState('Champions League Watch Party');
   const [displayName, setDisplayName] = useState(getSavedDisplayName() || '');
   const [avatarColor, setAvatarColor] = useState(getSavedAvatarColor());
-  const [privacy, setPrivacy] = useState<'private' | 'public' | 'invited'>('invited');
+  const [privacy, setPrivacy] = useState<'private' | 'public' | 'invited'>('private');
   const [invitedEmailsText, setInvitedEmailsText] = useState('');
   const [allowAddedMembersAsHost, setAllowAddedMembersAsHost] = useState(true);
   const [passcode, setPasscode] = useState('');
