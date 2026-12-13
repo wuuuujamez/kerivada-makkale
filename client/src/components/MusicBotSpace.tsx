@@ -91,6 +91,7 @@ export default function MusicBotSpace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [searchResults, setSearchResults] = useState<MusicBotTrack[]>([]);
+  const [correctedQuery, setCorrectedQuery] = useState('');
   const [showQueue, setShowQueue] = useState(true);
 
   const [musicVolume, setMusicVolume] = useState(0.85);
@@ -310,8 +311,10 @@ export default function MusicBotSpace({
       if (!playRes.ok) {
         setError(playRes.error || 'Failed to start Music Bot.');
       } else if (data.source === 'search' && data.tracks.length > 1) {
+        setCorrectedQuery(data.correctedQuery || '');
         setSearchResults(data.tracks);
       } else {
+        setCorrectedQuery('');
         setSearchResults([]);
       }
     } catch (err) {
@@ -330,6 +333,7 @@ export default function MusicBotSpace({
       const res = await fetch(`/api/music/search?q=${encodeURIComponent(q)}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Search failed.');
+      setCorrectedQuery(data.correctedQuery || '');
       setSearchResults(data.tracks || []);
       if (!data.tracks?.length) setError(`No songs found for "${q}".`);
     } catch (err) {
@@ -517,9 +521,18 @@ export default function MusicBotSpace({
         </div>
       )}
 
-      {/* Search Results */}
+      {/* Search Results & Similar Songs */}
       {searchResults.length > 0 && (
-        <div className="mt-3 grid max-h-52 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl bg-[#1e1f22] p-2 sm:grid-cols-2">
+        <div className="mt-3 rounded-xl bg-[#1e1f22] p-2.5">
+          <div className="mb-2 flex items-center justify-between px-1 text-[11px] text-[#949ba4]">
+            <span>
+              {correctedQuery
+                ? `Showing matching & similar songs for "${correctedQuery}"`
+                : 'Matching & Similar Songs'}
+            </span>
+            <span>{searchResults.length} found</span>
+          </div>
+          <div className="grid max-h-52 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
           {searchResults.map((track) => (
             <div
               key={track.videoId}
@@ -554,6 +567,7 @@ export default function MusicBotSpace({
               </button>
             </div>
           ))}
+          </div>
         </div>
       )}
 

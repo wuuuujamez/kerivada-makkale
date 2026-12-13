@@ -2,6 +2,7 @@ const YT_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   'Accept-Language': 'en-US,en;q=0.9',
+  Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+471; SOCS=CAI',
 };
 
 const SPOTIFY_KINDS = new Set(['track', 'playlist', 'album', 'artist', 'episode', 'show']);
@@ -92,18 +93,24 @@ export function parseYouTubeInput(rawUrl) {
   }
 }
 
-function collectVideoRenderers(node, out = []) {
+function collectNodes(node, out = { videos: [], corrections: [] }) {
   if (!node || typeof node !== 'object') return out;
   if (Array.isArray(node)) {
-    for (const item of node) collectVideoRenderers(item, out);
+    for (const item of node) collectNodes(item, out);
     return out;
   }
   if (node.videoRenderer && node.videoRenderer.videoId) {
-    out.push(node.videoRenderer);
+    out.videos.push(node.videoRenderer);
     return out;
   }
+  if (node.didYouMeanRenderer?.correctedQuery) {
+    out.corrections.push(readYtText(node.didYouMeanRenderer.correctedQuery));
+  }
+  if (node.showingResultsForRenderer?.correctedQuery) {
+    out.corrections.push(readYtText(node.showingResultsForRenderer.correctedQuery));
+  }
   for (const key of Object.keys(node)) {
-    collectVideoRenderers(node[key], out);
+    collectNodes(node[key], out);
   }
   return out;
 }
@@ -115,31 +122,26 @@ function readYtText(obj) {
   return '';
 }
 
-export async function searchYouTubeMusic(query, limit = 8) {
-  const q = (query || '').trim();
-  if (!q) return [];
-
-  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+async function searchYouTubeHtml(query, limit = 8) {
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
   const res = await fetch(searchUrl, { headers: YT_HEADERS });
-  if (!res.ok) {
-    throw new Error(`YouTube search failed (${res.status})`);
-  }
+  if (!res.ok) return { tracks: [], correctedQuery: '' };
+
   const html = await res.text();
-  const marker = 'var ytInitialData = ';
-  const startIdx = html.indexOf(marker);
-  if (startIdx === -1) return [];
+  const match = html.match(/var ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/);
+  if (!match?.[1]) return { tracks: [], correctedQuery: '' };
 
-  const jsonStart = startIdx + marker.length;
-  const endIdx = html.indexOf(';</script>', jsonStart);
-  if (endIdx === -1) return [];
+  let data;
+  try {
+    data = JSON.parse(match[1]);
+  } catch {
+    return { tracks: [], correctedQuery: '' };
+  }
 
-  const rawJson = html.slice(jsonStart, endIdx);
-  const data = JSON.parse(rawJson);
-  const renderers = collectVideoRenderers(data);
-
+  const { videos, corrections } = collectNodes(data);
   const seen = new Set();
   const tracks = [];
-  for (const v of renderers) {
+  for (const v of videos) {
     if (!v.videoId || seen.has(v.videoId)) continue;
     seen.add(v.videoId);
     const title = readYtText(v.title) || 'Untitled Track';
@@ -158,7 +160,177 @@ export async function searchYouTubeMusic(query, limit = 8) {
     });
     if (tracks.length >= limit) break;
   }
-  return tracks;
+  return { tracks, correctedQuery: corrections.find(Boolean) || '' };
+}
+
+async function searchInvidiousFallback(query, limit = 8) {
+  const instances = [
+    'https://inv.nadeko.net',
+    'https://invidious.nerdvpn.de',
+    'https://yewtu.be',
+  ];
+  for (const base of instances) {
+    try {
+      const res = await fetch(
+        `${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (!res.ok) continue;
+      const items = await res.json();
+      if (!Array.isArray(items) || items.length === 0) continue;
+      return items.slice(0, limit).map((v) => ({
+        videoId: v.videoId,
+        title: v.title || 'Untitled Track',
+        artist: v.author || 'YouTube Music',
+        duration: v.lengthSeconds
+          ? `${Math.floor(v.lengthSeconds / 60)}:${String(v.lengthSeconds % 60).padStart(2, '0')}`
+          : '',
+        thumbnail:
+          v.videoThumbnails?.[0]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        source: 'youtube',
+        url: `https://www.youtube.com/watch?v=${v.videoId}`,
+      }));
+    } catch {
+      // Try next instance
+    }
+  }
+  return [];
+}
+
+async function fetchFuzzySongSuggestions(query, limit = 6) {
+  const suggestions = [];
+  // 1. iTunes Search API (excellent fuzzy / typo matching for songs)
+  try {
+    const res = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=${limit}`,
+      { signal: AbortSignal.timeout(4000) }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      for (const item of data.results || []) {
+        if (item.trackName && item.artistName) {
+          suggestions.push({
+            title: item.trackName,
+            artist: item.artistName,
+            thumbnail: item.artworkUrl100 || '',
+          });
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  // 2. Deezer Search API fallback for fuzzy / regional songs
+  if (suggestions.length === 0) {
+    try {
+      const res = await fetch(
+        `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        for (const item of data.data || []) {
+          if (item.title && item.artist?.name) {
+            suggestions.push({
+              title: item.title,
+              artist: item.artist.name,
+              thumbnail: item.album?.cover_medium || '',
+            });
+          }
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return suggestions;
+}
+
+export async function searchYouTubeMusic(query, limit = 8) {
+  const q = (query || '').trim();
+  if (!q) return [];
+
+  const htmlRes = await searchYouTubeHtml(q, limit);
+  if (htmlRes.tracks.length > 0) {
+    return htmlRes.tracks;
+  }
+
+  const invRes = await searchInvidiousFallback(q, limit);
+  if (invRes.length > 0) {
+    return invRes;
+  }
+
+  return [];
+}
+
+export async function searchSongsWithFuzzy(query, limit = 8) {
+  const q = (query || '').trim();
+  if (!q) return { tracks: [], correctedQuery: '' };
+
+  // Run YouTube HTML search + fuzzy catalog lookup in parallel
+  const [ytRes, fuzzy] = await Promise.all([
+    searchYouTubeHtml(`${q} song`, limit),
+    fetchFuzzySongSuggestions(q, 5),
+  ]);
+
+  let tracks = ytRes.tracks;
+  let correctedQuery = ytRes.correctedQuery || '';
+
+  // If YouTube HTML returned nothing, try Invidious fallback
+  if (tracks.length === 0) {
+    tracks = await searchInvidiousFallback(`${q} audio`, limit);
+  }
+
+  // If still empty OR fuzzy catalog found a clear title when query might be misspelled, resolve top fuzzy matches
+  if (tracks.length === 0 && fuzzy.length > 0) {
+    correctedQuery = `${fuzzy[0].title} - ${fuzzy[0].artist}`;
+    const resolved = await Promise.all(
+      fuzzy.slice(0, 5).map(async (f) => {
+        const list = await searchYouTubeMusic(`${f.title} ${f.artist} audio`, 1);
+        if (list[0]) {
+          return {
+            ...list[0],
+            title: f.title,
+            artist: f.artist,
+            thumbnail: f.thumbnail || list[0].thumbnail,
+          };
+        }
+        return null;
+      })
+    );
+    tracks = resolved.filter(Boolean);
+  } else if (fuzzy.length > 0 && tracks.length > 0) {
+    // Merge fuzzy-matched similar songs if not already in YouTube results
+    const existingIds = new Set(tracks.map((t) => t.videoId));
+    if (!correctedQuery && fuzzy[0]) {
+      const topNorm = `${fuzzy[0].title} ${fuzzy[0].artist}`.toLowerCase();
+      if (!topNorm.includes(q.toLowerCase())) {
+        correctedQuery = `${fuzzy[0].title} - ${fuzzy[0].artist}`;
+      }
+    }
+    const extraResolved = await Promise.all(
+      fuzzy.slice(0, 3).map(async (f) => {
+        const list = await searchYouTubeMusic(`${f.title} ${f.artist} audio`, 1);
+        if (list[0] && !existingIds.has(list[0].videoId)) {
+          existingIds.add(list[0].videoId);
+          return {
+            ...list[0],
+            title: f.title,
+            artist: f.artist,
+            thumbnail: f.thumbnail || list[0].thumbnail,
+          };
+        }
+        return null;
+      })
+    );
+    for (const ex of extraResolved) {
+      if (ex && tracks.length < limit) tracks.push(ex);
+    }
+  }
+
+  return { tracks, correctedQuery };
 }
 
 async function fetchYouTubeOembed(url) {
@@ -177,7 +349,6 @@ async function extractSpotifyQueries(spotifyInfo) {
   const queries = [];
   let collectionTitle = '';
 
-  // 1. Try public Spotify Embed HTML for trackList (works for playlists, albums, tracks without API keys)
   try {
     const embedRes = await fetch(spotifyInfo.embedUrl, { headers: YT_HEADERS });
     if (embedRes.ok) {
@@ -216,7 +387,6 @@ async function extractSpotifyQueries(spotifyInfo) {
     // Fallback to oEmbed below
   }
 
-  // 2. Fallback to Spotify public oEmbed endpoint
   if (queries.length === 0) {
     try {
       const oembedRes = await fetch(
@@ -254,6 +424,7 @@ export async function resolveMusicInput(rawInput) {
       const meta = await fetchYouTubeOembed(yt.url);
       return {
         source: yt.isYouTubeMusic ? 'ytmusic' : 'youtube',
+        correctedQuery: '',
         tracks: [
           {
             videoId: yt.videoId,
@@ -270,7 +441,7 @@ export async function resolveMusicInput(rawInput) {
     if (yt.playlistId) {
       const results = await searchYouTubeMusic(yt.playlistId, 8);
       if (results.length > 0) {
-        return { source: 'youtube', tracks: results };
+        return { source: 'youtube', correctedQuery: '', tracks: results };
       }
     }
   }
@@ -284,7 +455,6 @@ export async function resolveMusicInput(rawInput) {
     }
 
     const resolvedTracks = [];
-    // Resolve up to 8 tracks in parallel batches
     const slice = queries.slice(0, 8);
     const settled = await Promise.all(
       slice.map(async (q) => {
@@ -313,13 +483,13 @@ export async function resolveMusicInput(rawInput) {
     if (resolvedTracks.length === 0) {
       throw new Error('Could not find playable audio for that Spotify link.');
     }
-    return { source: 'spotify', tracks: resolvedTracks };
+    return { source: 'spotify', correctedQuery: '', tracks: resolvedTracks };
   }
 
-  // 3. Plain song name / search query
-  const searchResults = await searchYouTubeMusic(`${trimmed} audio`, 8);
-  if (searchResults.length === 0) {
-    throw new Error(`No songs found for "${trimmed}".`);
+  // 3. Plain song name / fuzzy misspelled search query -> returns matching + similar songs
+  const { tracks, correctedQuery } = await searchSongsWithFuzzy(trimmed, 8);
+  if (tracks.length === 0) {
+    throw new Error(`No songs found for "${trimmed}". Try another spelling or paste a link.`);
   }
-  return { source: 'search', tracks: searchResults };
+  return { source: 'search', correctedQuery, tracks };
 }

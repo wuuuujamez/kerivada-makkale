@@ -8,7 +8,7 @@ import { Server } from 'socket.io';
 import { RoomManager, pickAvatarColor } from './roomManager.js';
 import { analyzeStreamUrl } from './urlChecker.js';
 import { normalizeEmailList, sendRoomEmail } from './emailService.js';
-import { resolveMusicInput, searchYouTubeMusic } from './musicResolver.js';
+import { resolveMusicInput, searchSongsWithFuzzy } from './musicResolver.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -144,10 +144,10 @@ app.post('/api/rooms/restore', (req, res) => {
 
 app.get('/api/music/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
-  if (!q) return res.json({ tracks: [] });
+  if (!q) return res.json({ tracks: [], correctedQuery: '' });
   try {
-    const tracks = await searchYouTubeMusic(`${q} audio`, 8);
-    res.json({ ok: true, tracks });
+    const result = await searchSongsWithFuzzy(q, 8);
+    res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Music search failed.' });
   }
