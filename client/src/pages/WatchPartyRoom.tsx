@@ -885,8 +885,8 @@ export default function WatchPartyRoom({
         {/* Main Watch Party Dashboard */}
         <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
           {/* Left/Center Stage + Video Call Grid */}
-          <main className="flex flex-1 flex-col overflow-y-auto p-4">
-            <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4">
+          <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+            <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3">
               {showStreamStage ? (
                 <div className="space-y-2">
                   {!hasActiveStreamOrShare && (
@@ -950,7 +950,7 @@ export default function WatchPartyRoom({
                   </div>
 
                   {/* Primary Call Window filling the central area */}
-                  <div className="flex flex-1 flex-col justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#2b2d31]">
+                  <div className="flex min-h-[280px] flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2b2d31]">
                     <VideoTilesGrid
                       participants={participants}
                       selfUserId={selfUserId}

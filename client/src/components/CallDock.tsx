@@ -31,6 +31,7 @@ interface VideoTileProps {
   deafened: boolean;
   connectionState?: string;
   localAudioPref: LocalAudioPref;
+  fillCell?: boolean;
   onToggleLocalMute: () => void;
   onChangeLocalVolume: (volume: number) => void;
 }
@@ -43,6 +44,7 @@ function VideoTile({
   deafened,
   connectionState,
   localAudioPref,
+  fillCell = false,
   onToggleLocalMute,
   onChangeLocalVolume,
 }: VideoTileProps) {
@@ -116,7 +118,9 @@ function VideoTile({
 
   return (
     <div
-      className={`relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#090f1b] transition-all duration-200 ${
+      className={`relative flex w-full flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#090f1b] transition-all duration-200 ${
+        fillCell ? 'h-full min-h-[140px]' : 'aspect-video'
+      } ${
         isSpeaking
           ? 'border-emerald-400 shadow-lg shadow-emerald-500/20 ring-2 ring-emerald-400/50'
           : 'border-white/10'
@@ -284,36 +288,50 @@ export function VideoTilesGrid({
     );
   }
 
+  const count = callParticipants.length;
+  const wideGridClass =
+    count === 1
+      ? 'grid-cols-1 grid-rows-1'
+      : count === 2
+        ? 'grid-cols-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1'
+        : count <= 4
+          ? 'grid-cols-2 grid-rows-2'
+          : count <= 6
+            ? 'grid-cols-2 grid-rows-3 sm:grid-cols-3 sm:grid-rows-2'
+            : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 auto-rows-fr';
+
   return (
     <div
       className={
         compact
           ? 'max-h-[205px] shrink-0 overflow-y-auto border-b border-white/10 bg-[#080d17] p-2.5'
-          : 'flex-1 overflow-y-auto p-3'
+          : wide
+            ? 'h-full min-h-0 flex-1 overflow-y-auto p-3'
+            : 'flex-1 overflow-y-auto p-3'
       }
     >
       <div
-        className={
-          wide
-            ? 'flex h-full flex-wrap items-center justify-center gap-3'
-            : 'grid grid-cols-2 gap-2.5'
-        }
+        className={`grid gap-2.5 ${
+          compact
+            ? 'grid-cols-2'
+            : wide
+              ? `h-full w-full ${wideGridClass}`
+              : 'grid-cols-2'
+        }`}
       >
         {callParticipants.map((participant) => {
           const isSelf = participant.id === selfUserId;
           const stream = isSelf ? localMediaStream : remoteCameraStreams[participant.socketId] || null;
           const localPref = localAudioPrefs[participant.id] ?? { muted: false, volume: 1 };
           return (
-            <div
-              key={participant.id}
-              className={wide ? 'w-[165px] sm:w-[205px] md:w-[225px]' : 'w-full'}
-            >
+            <div key={participant.id} className={wide ? 'h-full min-h-0 w-full' : 'w-full'}>
               <VideoTile
                 participant={participant}
                 stream={stream}
                 isSelf={isSelf}
                 isSpeaking={activeSpeakers.has(participant.id)}
                 deafened={deafened}
+                fillCell={wide}
                 connectionState={isSelf ? undefined : peerStatuses[participant.socketId]}
                 localAudioPref={localPref}
                 onToggleLocalMute={() => onToggleLocalMute(participant.id)}
