@@ -74,6 +74,27 @@ jobs:
             fs.writeFileSync("AndroidManifest.xml", xml);
           '
 
+      - name: Set Android Launcher Logo
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 -c '
+          from PIL import Image, ImageOps
+          img = Image.open("client/public/app-logo.jpg").convert("RGBA")
+          sizes = {
+            "mipmap-mdpi": 48,
+            "mipmap-hdpi": 72,
+            "mipmap-xhdpi": 96,
+            "mipmap-xxhdpi": 144,
+            "mipmap-xxxhdpi": 192,
+          }
+          for folder, px in sizes.items():
+            resized = ImageOps.fit(img, (px, px))
+            base = f"client/android/app/src/main/res/{folder}"
+            resized.save(f"{base}/ic_launcher.png")
+            resized.save(f"{base}/ic_launcher_round.png")
+            resized.save(f"{base}/ic_launcher_foreground.png")
+          '
+
       - name: Build Debug APK
         working-directory: client/android
         run: ./gradlew assembleDebug
@@ -93,8 +114,10 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install desktop dependencies & build EXE
+      - name: Generate Windows EXE Icon & Build EXE
         run: |
+          python -m pip install --quiet pillow
+          python -c "from PIL import Image, ImageOps; img = Image.open('desktop/app-logo.jpg').convert('RGBA'); ImageOps.fit(img, (256, 256)).save('desktop/app-logo.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
           npm --prefix desktop install
           npm --prefix desktop run build:win
 

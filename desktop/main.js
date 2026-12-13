@@ -30,7 +30,8 @@ function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 600,
-    title: 'കേറിവാട മക്കളെ',
+    title: 'kerivada makkale',
+    icon: path.join(__dirname, 'app-logo.jpg'),
     backgroundColor: '#1e1f22',
     autoHideMenuBar: true,
     webPreferences: {

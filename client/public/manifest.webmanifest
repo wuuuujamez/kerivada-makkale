@@ -1,6 +1,6 @@
 {
-  "name": "കേറിവാട മക്കളെ",
-  "short_name": "കേറിവാട മക്കളെ",
+  "name": "kerivada makkale",
+  "short_name": "kerivada makkale",
   "description": "Real-time watch party, voice & video calls, screen sharing, and Music Bot.",
   "start_url": "/",
   "display": "standalone",
@@ -8,9 +8,9 @@
   "theme_color": "#5865f2",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/app-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
       "purpose": "any maskable"
     }
   ]

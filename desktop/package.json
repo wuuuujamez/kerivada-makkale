@@ -9,7 +9,7 @@
   },
   "build": {
     "appId": "com.kerivada.makkale",
-    "productName": "Kerivada Makkale",
+    "productName": "kerivada makkale",
     "directories": {
       "output": "dist"
     },
@@ -17,12 +17,14 @@
       "main.js",
       "preload.js",
       "connect.html",
+      "app-logo.jpg",
       "package.json"
     ],
     "win": {
       "target": [
         "portable"
-      ]
+      ],
+      "icon": "app-logo.ico"
     }
   },
   "devDependencies": {
