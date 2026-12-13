@@ -626,6 +626,9 @@ export function useWebRTC({
 
   const toggleMic = useCallback(async () => {
     startBackgroundAudioKeepAlive();
+    try {
+      (window as any).AndroidBackground?.ensureAudioPermissions?.();
+    } catch {}
     if (!inCallRef.current) {
       await joinCall({ startMuted: true });
     }

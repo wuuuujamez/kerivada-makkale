@@ -86,6 +86,9 @@ function onUserGesture() {
 
 export function startBackgroundAudioKeepAlive(): void {
   shouldKeepAlive = true;
+  try {
+    (window as any).AndroidBackground?.setCallActive?.(true);
+  } catch {}
   if (typeof window !== 'undefined' && !gestureBound) {
     gestureBound = true;
     window.addEventListener('pointerdown', onUserGesture, { passive: true });
@@ -97,6 +100,9 @@ export function startBackgroundAudioKeepAlive(): void {
 
 export function stopBackgroundAudioKeepAlive(): void {
   shouldKeepAlive = false;
+  try {
+    (window as any).AndroidBackground?.setCallActive?.(false);
+  } catch {}
   if (keepAliveAudio) {
     try {
       keepAliveAudio.pause();
