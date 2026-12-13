@@ -451,6 +451,14 @@ io.on('connection', (socket) => {
         text: `${cleanName} joined the watch party.`,
       });
       socket.to(room.id).emit('chat-message', sysMsg);
+
+      io.emit('server-member-joined', {
+        roomId: room.id,
+        roomName: room.name,
+        userId,
+        userName: cleanName,
+        timestamp: Date.now(),
+      });
     }
 
     io.to(room.id).emit('participants-updated', {

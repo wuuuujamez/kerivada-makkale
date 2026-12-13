@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Download, Monitor, Smartphone, X } from 'lucide-react';
+import { Bell, Download, Monitor, Smartphone, X } from 'lucide-react';
+import {
+  getNotificationPermission,
+  isShortcutInstalled,
+  requestJoinNotifications,
+} from '../utils/notifications';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -10,9 +15,10 @@ const DISMISS_KEY = 'kerivada_install_banner_dismissed';
 
 export default function InstallPromptBanner() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [installed, setInstalled] = useState(false);
+  const [installed, setInstalled] = useState(() => isShortcutInstalled());
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISS_KEY) === '1');
   const [showGuide, setShowGuide] = useState(false);
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
 
   useEffect(() => {
     const isStandalone =
@@ -30,6 +36,7 @@ export default function InstallPromptBanner() {
     const onInstalled = () => {
       setInstalled(true);
       setDeferredPrompt(null);
+      requestJoinNotifications().then(setNotifPermission);
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
@@ -40,7 +47,14 @@ export default function InstallPromptBanner() {
     };
   }, []);
 
-  if (installed || dismissed) return null;
+  // If shortcut is installed and notifications aren't granted yet, keep banner visible for 1-tap enable
+  const needsNotifPrompt = installed && notifPermission === 'default';
+  if ((installed && !needsNotifPrompt) || (dismissed && !needsNotifPrompt)) return null;
+
+  async function handleEnableNotifications() {
+    const res = await requestJoinNotifications();
+    setNotifPermission(res);
+  }
 
   async function handleInstallClick() {
     if (deferredPrompt) {
@@ -69,23 +83,39 @@ export default function InstallPromptBanner() {
           </div>
           <div>
             <div className="text-xs font-bold text-white sm:text-sm">
-              Add കേറിവാട മക്കളെ Shortcut to Your Mobile or PC
+              {needsNotifPrompt
+                ? 'Enable Join Notifications on This Device'
+                : 'Add കേറിവാട മക്കളെ Shortcut to Your Mobile or PC'}
             </div>
             <div className="text-[11px] text-[#dbdee1]">
-              Create a 1-tap Home Screen or Desktop shortcut so you and your friends can jump straight into your servers anytime.
+              {needsNotifPrompt
+                ? 'Get instant notifications on your phone or PC whenever anyone joins your server.'
+                : 'Create a 1-tap Home Screen or Desktop shortcut and get notified whenever friends join your server.'}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleInstallClick}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865f2] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#4752c4]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {deferredPrompt ? 'Install Shortcut' : 'How to Add Shortcut'}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={handleEnableNotifications}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#23a55a] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1e8e4c]"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              Enable Join Alerts
+            </button>
+          )}
+          {!installed && (
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865f2] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#4752c4]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {deferredPrompt ? 'Install Shortcut' : 'How to Add Shortcut'}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleDismiss}

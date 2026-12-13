@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Socket } from 'socket.io-client';
 import { Participant, ScreenShareState } from '../types/watchParty';
 import { createNoiseSuppressionPipeline, NoiseSuppressionPipeline } from '../utils/noiseSuppression';
-import { updateBackgroundMediaSession } from '../utils/backgroundAudio';
+import {
+  startBackgroundAudioKeepAlive,
+  stopBackgroundAudioKeepAlive,
+  updateBackgroundMediaSession,
+} from '../utils/backgroundAudio';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -498,7 +502,8 @@ export function useWebRTC({
     setCallStatus('connecting');
     setPermissionNotice(null);
 
-    if (options?.startMuted) {
+    const startMuted = options?.startMuted !== false;
+    if (startMuted) {
       localMediaRef.current = null;
       setLocalMediaStream(null);
       inCallRef.current = true;
@@ -983,8 +988,14 @@ export function useWebRTC({
     }
   }, [socket, onSystemToast, stopMusicAudioShare, renegotiateAllPeers]);
 
-  // Keep audio & mic alive in mobile background via MediaSession + visibility resume
+  // Keep audio & mic alive in mobile background via silent keepalive + MediaSession + visibility resume
   useEffect(() => {
+    if (inCall) {
+      startBackgroundAudioKeepAlive();
+    } else {
+      stopBackgroundAudioKeepAlive();
+    }
+
     updateBackgroundMediaSession({
       active: inCall,
       roomName: roomId,
@@ -993,6 +1004,9 @@ export function useWebRTC({
     });
 
     const handleVisibility = () => {
+      if (inCall) {
+        startBackgroundAudioKeepAlive();
+      }
       noisePipelineRef.current?.resume();
       if (document.visibilityState === 'visible' && socket && !socket.connected) {
         socket.connect();
@@ -1003,6 +1017,7 @@ export function useWebRTC({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       if (!inCall) {
+        stopBackgroundAudioKeepAlive();
         updateBackgroundMediaSession({ active: false, roomName: roomId, micOn: false });
       }
     };
@@ -1011,6 +1026,7 @@ export function useWebRTC({
   // Cleanup all streams & connections on unmount
   useEffect(() => {
     return () => {
+      stopBackgroundAudioKeepAlive();
       noisePipelineRef.current?.destroy();
       rawMediaRef.current?.getTracks().forEach((t) => t.stop());
       localMediaRef.current?.getTracks().forEach((t) => t.stop());

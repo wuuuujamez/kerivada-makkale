@@ -710,6 +710,38 @@ export default function LandingPage({
           onClose={() => setProfileOpen(false)}
           onSaved={(updated) => setProfile(updated)}
         />
+
+        {/* Floating Minimized Window Tab (visible on both Mobile & PC when server is minimized) */}
+        {minimizedRoom && (
+          <div className="fixed bottom-4 left-4 right-4 z-50 flex items-center justify-between gap-3 rounded-2xl border border-[#23a55a]/40 bg-[#1e1f22]/95 px-4 py-3 shadow-2xl backdrop-blur-md sm:left-auto sm:w-80">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#23a55a]">
+                <Radio className="h-3 w-3 animate-pulse" />
+                Minimized • Audio & Mic Live
+              </div>
+              <div className="truncate text-xs font-bold text-white">{minimizedRoom.name}</div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onRestoreRoom}
+                className="inline-flex items-center gap-1 rounded-xl bg-[#23a55a] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#1e8e4c]"
+                title="Open minimized window"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                Open
+              </button>
+              <button
+                type="button"
+                onClick={onDisconnectRoom}
+                className="rounded-xl bg-[#f23f43]/15 p-2 text-[#f23f43] transition hover:bg-[#f23f43] hover:text-white"
+                title="Disconnect"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

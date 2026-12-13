@@ -1,6 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
 import LandingPage from './pages/LandingPage';
+import { getOrCreateUserId, getRecentRooms } from './utils/identity';
+import {
+  isShortcutInstalled,
+  requestJoinNotifications,
+  showServerJoinNotification,
+} from './utils/notifications';
 
 const WatchPartyRoom = lazy(() => import('./pages/WatchPartyRoom'));
 const SpotifyCallback = lazy(() => import('./pages/SpotifyCallback'));
@@ -22,6 +29,48 @@ export default function App() {
       setMinimized(false);
     }
   }, [urlRoomId]);
+
+  // Request notifications automatically when opened from installed Mobile/PC shortcut,
+  // and notify device whenever someone joins one of the user's servers
+  useEffect(() => {
+    if (isShortcutInstalled() && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      requestJoinNotifications();
+    }
+
+    const selfId = getOrCreateUserId();
+    const notifySocket = io({
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionDelayMax: 10000,
+    });
+
+    notifySocket.on(
+      'server-member-joined',
+      ({
+        roomId,
+        roomName,
+        userId,
+        userName,
+      }: {
+        roomId: string;
+        roomName: string;
+        userId: string;
+        userName: string;
+      }) => {
+        if (!userId || userId === selfId) return;
+        const myRooms = getRecentRooms();
+        const isMyServer =
+          roomId === activeRoomId || myRooms.some((r) => r.id.toUpperCase() === roomId.toUpperCase());
+        if (!isMyServer) return;
+
+        showServerJoinNotification({ roomId, roomName, userName });
+      }
+    );
+
+    return () => {
+      notifySocket.disconnect();
+    };
+  }, [activeRoomId]);
 
   function handleMinimizeRoom(name?: string) {
     if (name) setActiveRoomName(name);
