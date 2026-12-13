@@ -48,7 +48,7 @@ function unlockAndPlayNow() {
       keepAliveAudio = document.createElement('audio');
       keepAliveAudio.src = getSilentWavUrl();
       keepAliveAudio.loop = true;
-      keepAliveAudio.volume = 0.01;
+      keepAliveAudio.volume = 0.05;
       keepAliveAudio.setAttribute('playsinline', 'true');
       keepAliveAudio.setAttribute('webkit-playsinline', 'true');
       keepAliveAudio.style.display = 'none';

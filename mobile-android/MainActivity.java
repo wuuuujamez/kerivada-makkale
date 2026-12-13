@@ -23,6 +23,7 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQUEST_CODE = 4201;
     private volatile boolean callActive = false;
+    private volatile boolean bridgeAttached = false;
     private volatile String currentRoomName = "Watch Party";
     private volatile boolean currentMicOn = false;
     private volatile boolean currentDeafened = false;
@@ -67,14 +68,23 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    @Override
+    public void onStart() {
+        super.onStart();
+        configureWebView();
+    }
+
     private void configureWebView() {
         try {
             if (getBridge() == null || getBridge().getWebView() == null) return;
             WebView webView = getBridge().getWebView();
-            WebSettings settings = webView.getSettings();
-            settings.setMediaPlaybackRequiresUserGesture(false);
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-            webView.addJavascriptInterface(new AndroidBackgroundBridge(), "AndroidBackground");
+            if (!bridgeAttached) {
+                WebSettings settings = webView.getSettings();
+                settings.setMediaPlaybackRequiresUserGesture(false);
+                settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                webView.addJavascriptInterface(new AndroidBackgroundBridge(), "AndroidBackground");
+                bridgeAttached = true;
+            }
         } catch (Exception ignored) {
         }
     }

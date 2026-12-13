@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -220,11 +222,11 @@ public class CallKeepAliveService extends Service {
                 ? "Mic ON • Speaker Active"
                 : "Mic Muted • Speaker Active";
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Voice Connected • " + currentRoomName)
             .setContentText(statusText)
             .setSubText("kerivada makkale")
-            .setSmallIcon(getApplicationInfo().icon)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -233,8 +235,17 @@ public class CallKeepAliveService extends Service {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(contentIntent)
             .addAction(0, currentMicOn ? "Mute" : "Unmute", mutePending)
-            .addAction(0, "Disconnect", disconnectPending)
-            .build();
+            .addAction(0, "Disconnect", disconnectPending);
+
+        try {
+            Bitmap large = BitmapFactory.decodeResource(getResources(), getApplicationInfo().icon);
+            if (large != null) {
+                builder.setLargeIcon(large);
+            }
+        } catch (Exception ignored) {
+        }
+
+        return builder.build();
     }
 
     private void acquireLocks() {
