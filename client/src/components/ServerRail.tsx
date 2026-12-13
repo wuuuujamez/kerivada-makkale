@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Compass, Plus, Radio } from 'lucide-react';
+import { Compass, Plus, Radio, Tv } from 'lucide-react';
 import { RoomSummary } from '../types/watchParty';
 import { getInitials, getOrCreateUserId, getRecentRooms, getSavedEmail } from '../utils/identity';
 
@@ -101,18 +101,14 @@ export default function ServerRail({
         <button
           type="button"
           onClick={() => (onHomeClick ? onHomeClick() : navigate('/'))}
-          title={onHomeClick ? 'Minimize server to Home (stay connected)' : 'kerivada makkale — Home'}
-          className={`flex h-12 w-12 items-center justify-center overflow-hidden transition-all ${
+          title={onHomeClick ? 'Minimize server to Home (stay connected)' : 'കേറിവാട മക്കളെ — Home'}
+          className={`flex h-12 w-12 items-center justify-center transition-all ${
             !normalizedActive
-              ? 'rounded-2xl ring-2 ring-[#5865f2] shadow-lg shadow-[#5865f2]/25'
-              : 'rounded-[24px] bg-[#313338] hover:rounded-2xl hover:ring-2 hover:ring-[#5865f2]'
+              ? 'rounded-2xl bg-[#5865f2] text-white shadow-lg shadow-[#5865f2]/25'
+              : 'rounded-[24px] bg-[#313338] text-[#dbdee1] hover:rounded-2xl hover:bg-[#5865f2] hover:text-white'
           }`}
         >
-          <img
-            src="/app-logo.jpg?v=2"
-            alt="kerivada makkale"
-            className="h-full w-full object-cover"
-          />
+          <Tv className="h-5 w-5 stroke-[2.4]" />
         </button>
       </div>
 
