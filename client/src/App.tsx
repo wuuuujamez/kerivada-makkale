@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import LandingPage from './pages/LandingPage';
+import WatchPartyRoom from './pages/WatchPartyRoom';
+import SpotifyCallback from './pages/SpotifyCallback';
 import { getOrCreateUserId, getRecentRooms } from './utils/identity';
 import {
   isShortcutInstalled,
@@ -9,8 +11,54 @@ import {
   showServerJoinNotification,
 } from './utils/notifications';
 
-const WatchPartyRoom = lazy(() => import('./pages/WatchPartyRoom'));
-const SpotifyCallback = lazy(() => import('./pages/SpotifyCallback'));
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Unexpected error' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('AppErrorBoundary caught:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-[#1e1f22] px-6 text-center text-white">
+          <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#2b2d31] p-6 shadow-2xl">
+            <h2 className="text-lg font-bold">Something went wrong</h2>
+            <p className="mt-2 text-xs text-[#b5bac1]">{this.state.message}</p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-xl bg-[#5865f2] px-4 py-2 text-xs font-bold text-white"
+              >
+                Reload App
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = '/';
+                }}
+                className="rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold text-white"
+              >
+                Go Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function App() {
   const location = useLocation();
@@ -29,6 +77,8 @@ export default function App() {
       setMinimized(false);
     }
   }, [urlRoomId]);
+
+  const effectiveRoomId = urlRoomId || activeRoomId;
 
   // Request notifications automatically when opened from installed Mobile/PC shortcut,
   // and notify device whenever someone joins one of the user's servers
@@ -60,7 +110,8 @@ export default function App() {
         if (!userId || userId === selfId) return;
         const myRooms = getRecentRooms();
         const isMyServer =
-          roomId === activeRoomId || myRooms.some((r) => r.id.toUpperCase() === roomId.toUpperCase());
+          roomId === effectiveRoomId ||
+          myRooms.some((r) => r.id.toUpperCase() === roomId.toUpperCase());
         if (!isMyServer) return;
 
         showServerJoinNotification({ roomId, roomName, userName });
@@ -70,7 +121,7 @@ export default function App() {
     return () => {
       notifySocket.disconnect();
     };
-  }, [activeRoomId]);
+  }, [effectiveRoomId]);
 
   function handleMinimizeRoom(name?: string) {
     if (name) setActiveRoomName(name);
@@ -99,19 +150,13 @@ export default function App() {
       : null;
 
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#313338] text-sm text-[#dbdee1]">
-          Loading കേറിവാട മക്കളെ...
-        </div>
-      }
-    >
+    <AppErrorBoundary>
       {/* Keep active room mounted in the background when minimized so voice & audio stay live */}
-      {activeRoomId && (
+      {effectiveRoomId && (
         <div className={minimized && !urlRoomId ? 'hidden' : 'block'}>
           <WatchPartyRoom
-            key={activeRoomId}
-            roomIdOverride={activeRoomId}
+            key={effectiveRoomId}
+            roomIdOverride={effectiveRoomId}
             onMinimize={handleMinimizeRoom}
             onRoomNameChange={setActiveRoomName}
             onLeave={handleDisconnectRoom}
@@ -119,7 +164,7 @@ export default function App() {
         </div>
       )}
 
-      {(!activeRoomId || minimized) && !urlRoomId && (
+      {(!effectiveRoomId || minimized) && !urlRoomId && (
         <Routes>
           <Route
             path="/"
@@ -136,6 +181,6 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       )}
-    </Suspense>
+    </AppErrorBoundary>
   );
 }
