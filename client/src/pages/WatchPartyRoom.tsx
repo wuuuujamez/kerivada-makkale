@@ -683,11 +683,11 @@ export default function WatchPartyRoom({
   const hasActiveStreamOrShare = screenShare.active || mediaState.sourceType !== 'none';
   const showStreamStage = hasActiveStreamOrShare || streamStageOpen;
 
-  // Automatically start audio & video call once the user enters the server
+  // Automatically join call on room entry with mic and camera OFF by default
   useEffect(() => {
     if (entered && socketConnected && !lookupError && !kickedReason && !autoJoinedCallRef.current) {
       autoJoinedCallRef.current = true;
-      webrtc.joinCall();
+      webrtc.joinCall({ startMuted: true });
     }
   }, [entered, socketConnected, lookupError, kickedReason, webrtc.joinCall]);
 
@@ -928,7 +928,7 @@ export default function WatchPartyRoom({
                     localAudioPrefs={localAudioPrefs}
                     onToggleLocalMute={handleToggleLocalMute}
                     onChangeLocalVolume={handleChangeLocalVolume}
-                    onJoinCall={webrtc.joinCall}
+                    onJoinCall={() => webrtc.joinCall()}
                   />
                 </div>
               </>
@@ -945,7 +945,7 @@ export default function WatchPartyRoom({
               isScreenSharing={Boolean(webrtc.localScreenStream)}
               canShareScreen={canShareScreen}
               permissionNotice={webrtc.permissionNotice}
-              onJoinCall={webrtc.joinCall}
+              onJoinCall={() => webrtc.joinCall()}
               onLeaveCall={webrtc.leaveCall}
               onToggleMic={webrtc.toggleMic}
               onToggleCam={webrtc.toggleCam}
@@ -1011,7 +1011,7 @@ export default function WatchPartyRoom({
                 localAudioPrefs={localAudioPrefs}
                 onToggleLocalMute={handleToggleLocalMute}
                 onChangeLocalVolume={handleChangeLocalVolume}
-                onJoinCall={webrtc.joinCall}
+                onJoinCall={() => webrtc.joinCall()}
               />
             )}
 

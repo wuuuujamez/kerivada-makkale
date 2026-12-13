@@ -451,10 +451,30 @@ export function useWebRTC({
   }, [participants, socket, renegotiateAllPeers]);
 
   // Join voice & video call
-  const joinCall = useCallback(async () => {
+  const joinCall = useCallback(async (options?: { startMuted?: boolean }) => {
     if (!socket || inCallRef.current) return;
     setCallStatus('connecting');
     setPermissionNotice(null);
+
+    if (options?.startMuted) {
+      localMediaRef.current = null;
+      setLocalMediaStream(null);
+      inCallRef.current = true;
+      setInCall(true);
+      setMicOn(false);
+      setCamOn(false);
+      setCallStatus('connected');
+
+      socket.emit('call-join', { micOn: false, camOn: false });
+
+      const targetSockets = participantsRef.current
+        .filter((p) => p.online && p.inCall && p.socketId !== socket.id)
+        .map((p) => p.socketId);
+      if (targetSockets.length > 0) {
+        await renegotiateAllPeers(targetSockets);
+      }
+      return;
+    }
 
     let rawStream: MediaStream | null = null;
     let stream: MediaStream | null = null;
