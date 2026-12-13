@@ -248,10 +248,10 @@ export default function MusicBotSpace({
     try {
       const targetPos = Number(musicBotState.position || 0);
       const curPos = Number(player.getCurrentTime?.() || 0);
-      if (Math.abs(curPos - targetPos) > 2.5) {
-        player.seekTo?.(targetPos, true);
-      }
       if (musicBotState.isPlaying && !isEffectiveMuted) {
+        if (Math.abs(curPos - targetPos) > 2.5) {
+          player.seekTo?.(targetPos, true);
+        }
         player.playVideo?.();
       } else {
         player.pauseVideo?.();

@@ -139,7 +139,7 @@ export default function LandingPage({
         const restoreRes = await fetch('/api/rooms/restore', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rooms: missingFromServer }),
+          body: JSON.stringify({ rooms: missingFromServer, userId: myUserId }),
         });
         if (restoreRes.ok) {
           const restoreData = await restoreRes.json();
@@ -217,12 +217,13 @@ export default function LandingPage({
   async function handleDeleteServer(server: ServerWithEmails) {
     setContextMenu(null);
     const userId = getOrCreateUserId();
+    const userEmail = profile.email.trim();
     try {
       const res = await fetch(
-        `/api/rooms/${encodeURIComponent(server.id)}?userId=${encodeURIComponent(userId)}`,
+        `/api/rooms/${encodeURIComponent(server.id)}?userId=${encodeURIComponent(userId)}&email=${encodeURIComponent(userEmail)}`,
         { method: 'DELETE' }
       );
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
         removeRecentRoom(server.id);
         setRecentRooms((prev) => prev.filter((r) => r.id !== server.id));
         setPublicRooms((prev) => prev.filter((r) => r.id !== server.id));
@@ -232,7 +233,7 @@ export default function LandingPage({
         showActionToast(`Deleted server "${server.name}".`);
       } else {
         const data = await res.json().catch(() => ({}));
-        showActionToast(data.error || 'Only the server creator can delete this server.');
+        showActionToast(data.error || 'Only the server creator or co-host can delete this server.');
       }
     } catch {
       showActionToast('Could not delete server.');

@@ -890,7 +890,25 @@ export default function WatchPartyRoom({
               onPlayTracks={handlePlayMusicTracks}
               onQueueAdd={handleQueueAddMusic}
               onQueueRemove={(index) => socket?.emit('music-bot-queue-remove', { index })}
-              onPlaybackControl={(payload) => socket?.emit('music-bot-playback', payload)}
+              onPlaybackControl={(payload) => {
+                setMusicBotState((prev) => {
+                  const nextIdx =
+                    typeof payload.trackIndex === 'number' &&
+                    payload.trackIndex >= 0 &&
+                    payload.trackIndex < prev.queue.length
+                      ? payload.trackIndex
+                      : prev.currentIndex;
+                  return {
+                    ...prev,
+                    currentIndex: nextIdx,
+                    currentTrack: prev.queue[nextIdx] || prev.currentTrack,
+                    isPlaying: typeof payload.isPlaying === 'boolean' ? payload.isPlaying : prev.isPlaying,
+                    position: typeof payload.position === 'number' ? payload.position : prev.position,
+                    updatedAt: Date.now(),
+                  };
+                });
+                socket?.emit('music-bot-playback', payload);
+              }}
               onClearMusic={() => socket?.emit('music-bot-clear')}
               onStartMusicAudioShare={webrtc.startMusicAudioShare}
               onStopMusicAudioShare={webrtc.stopMusicAudioShare}

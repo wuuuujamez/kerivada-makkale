@@ -121,13 +121,17 @@ app.post('/api/rooms', (req, res) => {
 });
 
 app.post('/api/rooms/restore', (req, res) => {
-  const { rooms } = req.body || {};
+  const { rooms, userId } = req.body || {};
   if (!Array.isArray(rooms)) {
     return res.status(400).json({ error: 'rooms array is required.' });
   }
   const restored = [];
   for (const item of rooms.slice(0, 40)) {
-    const r = roomManager.restoreRoom(item);
+    const normalizedItem =
+      item && !item.hostId && item.role === 'host' && userId
+        ? { ...item, hostId: String(userId) }
+        : item;
+    const r = roomManager.restoreRoom(normalizedItem);
     if (r) {
       restored.push({
         ...roomManager.serializeRoomSummary(r),
@@ -285,8 +289,13 @@ app.delete('/api/rooms/:roomId', (req, res) => {
     return res.status(404).json({ error: 'Room not found.' });
   }
   const userId = String(req.query.userId || req.body?.userId || '');
-  if (room.hostId !== userId) {
-    return res.status(403).json({ error: 'Only the room creator can delete this server.' });
+  const cleanEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
+  const isCreator = Boolean(!room.hostId || room.hostId === userId);
+  const isAuthorizedCoHost = Boolean(
+    cleanEmail && room.invitedEmails.has(cleanEmail) && room.allowAddedMembersAsHost
+  );
+  if (!isCreator && !isAuthorizedCoHost) {
+    return res.status(403).json({ error: 'Only the server creator or added co-hosts can delete this server.' });
   }
   roomManager.deleteRoom(room.id);
   res.json({ ok: true });
@@ -746,7 +755,7 @@ io.on('connection', (socket) => {
     if (trackChanged) {
       io.to(room.id).emit('music-bot-updated', { musicBotState: { ...state } });
     } else {
-      socket.to(room.id).emit('music-bot-playback-synced', { musicBotState: { ...state } });
+      io.to(room.id).emit('music-bot-playback-synced', { musicBotState: { ...state } });
     }
   });
 

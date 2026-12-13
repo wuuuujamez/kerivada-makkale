@@ -308,13 +308,17 @@ export default function ParticipantsPanel({
                 </div>
               </div>
 
-              {/* Per-participant local mute & volume adjuster (affects only your device) */}
+              {/* Per-participant local mute & hover-minimized volume adjuster (affects only your device) */}
               {!isSelf && (
-                <div className="flex items-center gap-2 border-t border-white/5 pt-2">
+                <div className="group/vol flex items-center justify-between border-t border-white/5 pt-2">
                   <button
                     type="button"
                     onClick={() => onToggleLocalMute(p.id)}
-                    title={isLocallyMuted ? `Unmute ${p.name} for you` : `Mute ${p.name} for you only`}
+                    title={
+                      isLocallyMuted
+                        ? `Unmute ${p.name} for you`
+                        : `Hover to adjust ${p.name}'s volume (click to mute)`
+                    }
                     className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                       isLocallyMuted
                         ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/30'
@@ -322,23 +326,25 @@ export default function ParticipantsPanel({
                     }`}
                   >
                     {isLocallyMuted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3 text-emerald-400" />}
-                    {isLocallyMuted ? 'Muted for you' : 'For you'}
+                    {isLocallyMuted ? 'Muted for you' : 'Volume'}
                   </button>
 
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={isLocallyMuted ? 0 : audioPref.volume}
-                    onChange={(e) => onChangeLocalVolume(p.id, Number(e.target.value))}
-                    className="h-1.5 flex-1 cursor-pointer accent-emerald-400"
-                    aria-label={`Volume for ${p.name}`}
-                  />
+                  <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-2 group-hover/vol:w-36 group-hover/vol:opacity-100">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={isLocallyMuted ? 0 : audioPref.volume}
+                      onChange={(e) => onChangeLocalVolume(p.id, Number(e.target.value))}
+                      className="h-1.5 w-24 cursor-pointer accent-emerald-400"
+                      aria-label={`Volume for ${p.name}`}
+                    />
 
-                  <span className="font-mono-code w-8 text-right text-[10px] text-slate-400">
-                    {isLocallyMuted ? '0%' : `${Math.round(audioPref.volume * 100)}%`}
-                  </span>
+                    <span className="font-mono-code w-8 text-right text-[10px] text-slate-400">
+                      {isLocallyMuted ? '0%' : `${Math.round(audioPref.volume * 100)}%`}
+                    </span>
+                  </div>
                 </div>
               )}
             </div>

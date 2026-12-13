@@ -257,8 +257,6 @@ export default function VideoPlayerStage({
     ok: true,
   });
   const [hideLocalScreenPreview, setHideLocalScreenPreview] = useState(false);
-  const [screenVolume, setScreenVolume] = useState(0.85);
-  const [screenMuted, setScreenMuted] = useState(false);
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
   const [adBlockerEnabled, setAdBlockerEnabled] = useState(true);
   const [iframeLoadError, setIframeLoadError] = useState(false);
@@ -291,13 +289,13 @@ export default function VideoPlayerStage({
     }
   }, [isLocalSharer, localScreenStream, remoteScreenStream, hideLocalScreenPreview, screenShare.active]);
 
-  // Volume sync on shared screen video
+  // Volume sync on shared screen video (uses unified overall stream volume)
   useEffect(() => {
     if (screenVideoRef.current) {
-      screenVideoRef.current.volume = screenVolume;
-      screenVideoRef.current.muted = isLocalSharer || screenMuted || deafened;
+      screenVideoRef.current.volume = volume;
+      screenVideoRef.current.muted = isLocalSharer || muted || deafened || volume === 0;
     }
-  }, [screenVolume, screenMuted, deafened, isLocalSharer, screenShare.active]);
+  }, [volume, muted, deafened, isLocalSharer, screenShare.active]);
 
   // Compute expected playback timestamp compensated for server clock offset
   function getExpectedPlaybackTime() {
@@ -709,6 +707,41 @@ export default function VideoPlayerStage({
           <span className="hidden sm:inline">{adBlockerEnabled ? 'Ad Block ON' : 'Ad Block OFF'}</span>
         </button>
 
+        {/* Overall Stream Volume (hover volume icon to adjust for Link or Screen Share) */}
+        <div className="group/vol relative flex items-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 transition hover:border-emerald-500/40">
+          <button
+            type="button"
+            onClick={() => setMuted((m) => !m)}
+            title={muted || deafened ? 'Unmute stream' : `Overall Stream Volume (${Math.round(volume * 100)}%)`}
+            className="flex items-center gap-1.5 text-slate-200"
+          >
+            {muted || volume === 0 || deafened ? (
+              <VolumeX className="h-4 w-4 text-rose-400" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-emerald-400" />
+            )}
+          </button>
+          <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-2 group-hover/vol:w-28 group-hover/vol:opacity-100">
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted || deafened ? 0 : volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setVolume(v);
+                if (v > 0 && muted) setMuted(false);
+              }}
+              className="h-1.5 w-20 cursor-pointer accent-emerald-400"
+              aria-label="Overall stream volume"
+            />
+            <span className="font-mono-code w-7 text-right text-[10px] font-semibold text-slate-200">
+              {muted || deafened ? '0%' : `${Math.round(volume * 100)}%`}
+            </span>
+          </div>
+        </div>
+
         {/* Screen Share CTA right on the bar */}
         {screenShare.active && (isLocalSharer || isHost) ? (
           <button
@@ -766,36 +799,38 @@ export default function VideoPlayerStage({
                 )}
 
                 {!isLocalSharer && (
-                  <div className="flex items-center gap-1.5 rounded-lg bg-black/60 px-2.5 py-1 backdrop-blur-md">
+                  <div className="group/vol flex items-center rounded-lg bg-black/60 px-2 py-1.5 backdrop-blur-md">
                     <button
                       type="button"
-                      onClick={() => setScreenMuted((m) => !m)}
+                      onClick={() => setMuted((m) => !m)}
                       className="rounded p-0.5 text-slate-200 hover:bg-white/10"
-                      title={screenMuted ? 'Unmute shared screen audio' : 'Mute shared screen audio'}
+                      title={muted || deafened ? 'Unmute shared screen audio' : 'Hover to adjust shared screen volume'}
                     >
-                      {screenMuted || screenVolume === 0 || deafened ? (
+                      {muted || volume === 0 || deafened ? (
                         <VolumeX className="h-4 w-4 text-rose-400" />
                       ) : (
                         <Volume2 className="h-4 w-4 text-emerald-400" />
                       )}
                     </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={screenMuted || deafened ? 0 : screenVolume}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setScreenVolume(v);
-                        if (v > 0 && screenMuted) setScreenMuted(false);
-                      }}
-                      className="h-1.5 w-20 cursor-pointer accent-emerald-400 sm:w-24"
-                      aria-label="Adjust shared screen volume"
-                    />
-                    <span className="font-mono-code w-8 text-right text-[11px] font-semibold text-white">
-                      {screenMuted || deafened ? '0%' : `${Math.round(screenVolume * 100)}%`}
-                    </span>
+                    <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-1.5 group-hover/vol:w-28 group-hover/vol:opacity-100">
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted || deafened ? 0 : volume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setVolume(v);
+                          if (v > 0 && muted) setMuted(false);
+                        }}
+                        className="h-1.5 w-20 cursor-pointer accent-emerald-400"
+                        aria-label="Adjust shared screen volume"
+                      />
+                      <span className="font-mono-code w-7 text-right text-[11px] font-semibold text-white">
+                        {muted || deafened ? '0%' : `${Math.round(volume * 100)}%`}
+                      </span>
+                    </div>
                   </div>
                 )}
 
@@ -850,7 +885,7 @@ export default function VideoPlayerStage({
                   ref={screenVideoRef}
                   autoPlay
                   playsInline
-                  muted={isLocalSharer || screenMuted || deafened}
+                  muted={isLocalSharer || muted || deafened || volume === 0}
                   onDoubleClick={toggleFullscreen}
                   className="h-full w-full cursor-pointer object-contain"
                 />
@@ -1092,36 +1127,38 @@ export default function VideoPlayerStage({
                     </span>
                   )}
 
-                  <div className="ml-2 flex items-center gap-2 rounded-lg bg-white/10 px-2 py-1">
+                  <div className="group/vol ml-2 flex items-center rounded-lg bg-white/10 px-2 py-1">
                     <button
                       type="button"
                       onClick={() => setMuted((m) => !m)}
                       className="rounded p-0.5 text-slate-200 transition hover:bg-white/10"
-                      title={muted ? 'Unmute stream' : 'Mute stream'}
+                      title={muted ? 'Unmute stream' : 'Hover to adjust stream volume'}
                     >
-                      {muted || volume === 0 ? (
+                      {muted || volume === 0 || deafened ? (
                         <VolumeX className="h-4 w-4 text-rose-400" />
                       ) : (
                         <Volume2 className="h-4 w-4 text-emerald-400" />
                       )}
                     </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={muted ? 0 : volume}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setVolume(v);
-                        if (v > 0 && muted) setMuted(false);
-                      }}
-                      className="h-1.5 w-20 cursor-pointer accent-emerald-400 sm:w-24"
-                      aria-label="Stream volume"
-                    />
-                    <span className="font-mono-code w-8 text-right text-[11px] text-slate-200">
-                      {muted ? '0%' : `${Math.round(volume * 100)}%`}
-                    </span>
+                    <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-1.5 group-hover/vol:w-28 group-hover/vol:opacity-100">
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted || deafened ? 0 : volume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setVolume(v);
+                          if (v > 0 && muted) setMuted(false);
+                        }}
+                        className="h-1.5 w-20 cursor-pointer accent-emerald-400"
+                        aria-label="Stream volume"
+                      />
+                      <span className="font-mono-code w-7 text-right text-[11px] text-slate-200">
+                        {muted || deafened ? '0%' : `${Math.round(volume * 100)}%`}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1170,13 +1207,13 @@ export default function VideoPlayerStage({
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {/* Inline Volume Adjustor for Embedded Stream */}
-                <div className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2 py-1">
+                {/* Hover-Minimized Volume Adjustor for Embedded Stream */}
+                <div className="group/vol flex items-center rounded-lg bg-white/10 px-2 py-1">
                   <button
                     type="button"
                     onClick={() => setMuted((m) => !m)}
                     className="rounded p-0.5 text-slate-200 hover:bg-white/10"
-                    title={muted || deafened ? 'Unmute stream' : 'Mute stream'}
+                    title={muted || deafened ? 'Unmute stream' : 'Hover to adjust stream volume'}
                   >
                     {muted || volume === 0 || deafened ? (
                       <VolumeX className="h-3.5 w-3.5 text-rose-400" />
@@ -1184,24 +1221,26 @@ export default function VideoPlayerStage({
                       <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
                     )}
                   </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={muted || deafened ? 0 : volume}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setVolume(v);
-                      if (v > 0 && muted) setMuted(false);
-                    }}
-                    className="h-1 w-16 cursor-pointer accent-emerald-400 sm:w-20"
-                    aria-label="Adjust embedded stream volume"
-                    title="Adjust stream volume (for custom cross-origin sites, also use the player speaker icon or Share Screen)"
-                  />
-                  <span className="font-mono-code w-7 text-right text-[10px] font-semibold text-slate-200">
-                    {muted || deafened ? '0%' : `${Math.round(volume * 100)}%`}
-                  </span>
+                  <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-1.5 group-hover/vol:w-24 group-hover/vol:opacity-100">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={muted || deafened ? 0 : volume}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setVolume(v);
+                        if (v > 0 && muted) setMuted(false);
+                      }}
+                      className="h-1 w-16 cursor-pointer accent-emerald-400"
+                      aria-label="Adjust embedded stream volume"
+                      title="Adjust stream volume (for custom cross-origin sites, also use the player speaker icon or Share Screen)"
+                    />
+                    <span className="font-mono-code w-7 text-right text-[10px] font-semibold text-slate-200">
+                      {muted || deafened ? '0%' : `${Math.round(volume * 100)}%`}
+                    </span>
+                  </div>
                 </div>
 
                 {canShareScreen && (
