@@ -86,11 +86,19 @@ function VideoTile({
       }
     };
 
+    const handleAudioPause = () => {
+      if (audioRef.current && stream.getAudioTracks().length > 0 && !isLocallyMuted) {
+        audioRef.current.play().catch(() => {});
+      }
+    };
+
     stream.addEventListener('addtrack', handleAddTrack);
     document.addEventListener('visibilitychange', handleVisibility);
+    audioEl.addEventListener('pause', handleAudioPause);
     return () => {
       stream.removeEventListener('addtrack', handleAddTrack);
       document.removeEventListener('visibilitychange', handleVisibility);
+      audioEl.removeEventListener('pause', handleAudioPause);
     };
   }, [stream, isSelf, participant.micOn]);
 

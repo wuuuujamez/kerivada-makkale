@@ -74,28 +74,30 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void keepWebViewAlive() {
+        if (callActive && getBridge() != null && getBridge().getWebView() != null) {
+            WebView wv = getBridge().getWebView();
+            wv.onResume();
+            wv.resumeTimers();
+            wv.postDelayed(() -> {
+                if (callActive) {
+                    wv.onResume();
+                    wv.resumeTimers();
+                }
+            }, 200);
+        }
+    }
+
     @Override
     public void onPause() {
         super.onPause();
-        if (callActive && getBridge() != null && getBridge().getWebView() != null) {
-            try {
-                getBridge().getWebView().onResume();
-                getBridge().getWebView().resumeTimers();
-            } catch (Exception ignored) {
-            }
-        }
+        keepWebViewAlive();
     }
 
     @Override
     public void onStop() {
         super.onStop();
-        if (callActive && getBridge() != null && getBridge().getWebView() != null) {
-            try {
-                getBridge().getWebView().onResume();
-                getBridge().getWebView().resumeTimers();
-            } catch (Exception ignored) {
-            }
-        }
+        keepWebViewAlive();
     }
 
     @Override

@@ -11,6 +11,8 @@ import {
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
 ];
 
 function isSlowNetwork(): boolean {
@@ -264,15 +266,29 @@ export function useWebRTC({
         }
       };
 
+      let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
       pc.oniceconnectionstatechange = () => {
         const state = pc.iceConnectionState;
         setPeerStatuses((prev) => ({ ...prev, [remoteSocketId]: state }));
+
+        if (disconnectTimer) {
+          clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+        }
 
         if (state === 'disconnected' || state === 'failed') {
           setCallStatus((prev) => (inCallRef.current ? 'reconnecting' : prev));
           if (state === 'failed') {
             pc.restartIce();
             sendOfferToPeer(remoteSocketId, pc, true);
+          } else {
+            // Auto-recover if stuck in 'disconnected' (yellow dot) on mobile network transitions
+            disconnectTimer = setTimeout(() => {
+              if (pc.iceConnectionState === 'disconnected') {
+                pc.restartIce();
+                sendOfferToPeer(remoteSocketId, pc, true);
+              }
+            }, 3000);
           }
         } else if (state === 'connected' || state === 'completed') {
           setCallStatus((prev) => (inCallRef.current ? 'connected' : prev));
@@ -1033,8 +1049,17 @@ export function useWebRTC({
         startBackgroundAudioKeepAlive();
       }
       noisePipelineRef.current?.resume();
-      if (document.visibilityState === 'visible' && socket && !socket.connected) {
-        socket.connect();
+      if (document.visibilityState === 'visible') {
+        if (socket && !socket.connected) {
+          socket.connect();
+        }
+        // Recover any peer connection that stalled while minimized
+        pcsRef.current.forEach((pc, sid) => {
+          if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+            pc.restartIce();
+            sendOfferToPeer(sid, pc, true);
+          }
+        });
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
