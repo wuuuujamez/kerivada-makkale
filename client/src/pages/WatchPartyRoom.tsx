@@ -25,11 +25,12 @@ import {
   LocalAudioPref,
   MediaState,
   MusicAudioShareState,
+  MusicBotState,
+  MusicBotTrack,
   Participant,
   RoomState,
   RoomSummary,
   ScreenShareState,
-  SpotifyState,
   UserProfile,
 } from '../types/watchParty';
 import {
@@ -49,7 +50,7 @@ import VideoPlayerStage from '../components/VideoPlayerStage';
 import CallDock, { VideoTilesGrid } from '../components/CallDock';
 import ChatSidebar from '../components/ChatSidebar';
 import ParticipantsPanel from '../components/ParticipantsPanel';
-import SpotifySpace from '../components/SpotifySpace';
+import MusicBotSpace from '../components/MusicBotSpace';
 import SendEmailModal from '../components/SendEmailModal';
 import ServerRail from '../components/ServerRail';
 import CreateRoomModal from '../components/CreateRoomModal';
@@ -83,14 +84,13 @@ const DEFAULT_SCREEN_SHARE: ScreenShareState = {
   startedAt: null,
 };
 
-const DEFAULT_SPOTIFY: SpotifyState = {
-  url: '',
-  embedUrl: '',
-  kind: '',
-  spotifyId: '',
-  loadedBy: '',
+const DEFAULT_MUSIC_BOT: MusicBotState = {
+  currentTrack: null,
+  queue: [],
+  currentIndex: -1,
   isPlaying: false,
   position: 0,
+  loadedBy: '',
   updatedAt: 0,
 };
 
@@ -151,15 +151,9 @@ export default function WatchPartyRoom({
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [mediaState, setMediaState] = useState<MediaState>(DEFAULT_MEDIA);
   const [screenShare, setScreenShare] = useState<ScreenShareState>(DEFAULT_SCREEN_SHARE);
-  const [spotifyState, setSpotifyState] = useState<SpotifyState>(DEFAULT_SPOTIFY);
+  const [musicBotState, setMusicBotState] = useState<MusicBotState>(DEFAULT_MUSIC_BOT);
   const [musicAudioShare, setMusicAudioShare] = useState<MusicAudioShareState>(DEFAULT_MUSIC_SHARE);
-  const [spotifyOpen, setSpotifyOpen] = useState(() => {
-    if (sessionStorage.getItem('arenasync_spotify_reopen') === '1') {
-      sessionStorage.removeItem('arenasync_spotify_reopen');
-      return true;
-    }
-    return false;
-  });
+  const [musicBotOpen, setMusicBotOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [createServerOpen, setCreateServerOpen] = useState(false);
   const [joinServerOpen, setJoinServerOpen] = useState(false);
@@ -201,7 +195,8 @@ export default function WatchPartyRoom({
           setRoomPreview(data.room);
           if (
             ((data.room.hasPasscode && !navState.passcode) ||
-              (data.room.requiresEmailInvite && !email.trim())) &&
+              (data.room.requiresEmailInvite && !email.trim()) ||
+              (!email.trim() && !navState.justCreated)) &&
             !navState.justCreated
           ) {
             setEntered(false);
@@ -276,9 +271,9 @@ export default function WatchPartyRoom({
           setParticipants(rs.participants);
           setMediaState(rs.mediaState);
           setScreenShare(rs.screenShare);
-          if (rs.spotifyState) {
-            setSpotifyState(rs.spotifyState);
-            if (rs.spotifyState.embedUrl) setSpotifyOpen(true);
+          if (rs.musicBotState) {
+            setMusicBotState(rs.musicBotState);
+            if (rs.musicBotState.currentTrack) setMusicBotOpen(true);
           }
           if (rs.musicAudioShare) {
             setMusicAudioShare(rs.musicAudioShare);
@@ -290,6 +285,10 @@ export default function WatchPartyRoom({
             name: rs.name,
             joinedAt: Date.now(),
             role: rs.hostId === selfUserId ? 'host' : 'guest',
+            privacy: rs.privacy,
+            hostId: rs.hostId,
+            invitedEmails: rs.invitedEmails || [],
+            allowAddedMembersAsHost: rs.allowAddedMembersAsHost,
           });
         }
       );
@@ -345,21 +344,20 @@ export default function WatchPartyRoom({
       }
     });
 
-    s.on('spotify-updated', ({ spotifyState: next }: { spotifyState: SpotifyState }) => {
-      setSpotifyState(next);
-      if (next.embedUrl) {
-        setSpotifyOpen(true);
-        showToast(`${next.loadedBy || 'Someone'} linked a Spotify ${next.kind}.`);
+    s.on('music-bot-updated', ({ musicBotState: next }: { musicBotState: MusicBotState }) => {
+      setMusicBotState(next);
+      if (next.currentTrack) {
+        setMusicBotOpen(true);
       }
     });
 
-    s.on('spotify-playback-synced', ({ spotifyState: next }: { spotifyState: SpotifyState }) => {
-      setSpotifyState(next);
+    s.on('music-bot-playback-synced', ({ musicBotState: next }: { musicBotState: MusicBotState }) => {
+      setMusicBotState(next);
     });
 
     s.on('music-audio-started', ({ musicAudioShare: next }: { musicAudioShare: MusicAudioShareState }) => {
       setMusicAudioShare(next);
-      setSpotifyOpen(true);
+      setMusicBotOpen(true);
       showToast(`${next.sharerName} is broadcasting music audio.`);
     });
 
@@ -451,11 +449,23 @@ export default function WatchPartyRoom({
     });
   }
 
-  async function handleSetSpotify(url: string): Promise<{ ok: boolean; error?: string }> {
+  async function handlePlayMusicTracks(
+    tracks: MusicBotTrack[],
+    replaceQueue = true
+  ): Promise<{ ok: boolean; error?: string }> {
     if (!socket) return { ok: false, error: 'Not connected to room.' };
     return new Promise((resolve) => {
-      socket.emit('set-spotify', { url }, (ack: { ok: boolean; error?: string }) => {
-        resolve(ack || { ok: false, error: 'Unable to link Spotify.' });
+      socket.emit('music-bot-play', { tracks, replaceQueue }, (ack: { ok: boolean; error?: string }) => {
+        resolve(ack || { ok: false, error: 'Unable to start Music Bot.' });
+      });
+    });
+  }
+
+  async function handleQueueAddMusic(tracks: MusicBotTrack[]): Promise<{ ok: boolean; error?: string }> {
+    if (!socket) return { ok: false, error: 'Not connected to room.' };
+    return new Promise((resolve) => {
+      socket.emit('music-bot-queue-add', { tracks }, (ack: { ok: boolean; error?: string }) => {
+        resolve(ack || { ok: false, error: 'Unable to add track to queue.' });
       });
     });
   }
@@ -612,7 +622,7 @@ export default function WatchPartyRoom({
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Your Email {roomPreview?.requiresEmailInvite ? '(Required)' : '(Optional — unlocks co-host if added)'}
+                Your Email {roomPreview?.requiresEmailInvite ? '(Required)' : '(Auto-adds you to this server)'}
               </label>
               <input
                 type="email"
@@ -750,18 +760,18 @@ export default function WatchPartyRoom({
 
           <button
             type="button"
-            onClick={() => setSpotifyOpen((o) => !o)}
-            title={spotifyOpen ? 'Minimize Spotify Music Space' : 'Open Spotify Music Space'}
+            onClick={() => setMusicBotOpen((o) => !o)}
+            title={musicBotOpen ? 'Minimize Music Bot' : 'Open Music Bot'}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-              spotifyOpen
+              musicBotOpen
                 ? 'bg-[#1DB954] text-slate-950 shadow-lg shadow-[#1DB954]/20'
-                : spotifyState.embedUrl
+                : musicBotState.currentTrack
                   ? 'border border-[#1DB954]/40 bg-[#1DB954]/15 text-[#1DB954] hover:bg-[#1DB954]/25'
                   : 'border border-white/10 bg-white/5 text-slate-200 hover:border-[#1DB954]/40 hover:text-[#1DB954]'
             }`}
           >
             <Music className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Spotify</span>
+            <span className="hidden sm:inline">Music Bot</span>
           </button>
 
           <button
@@ -868,17 +878,20 @@ export default function WatchPartyRoom({
               onSendReaction={(emoji) => socket?.emit('live-reaction', { emoji })}
             />
 
-            <SpotifySpace
-              spotifyState={spotifyState}
+            <MusicBotSpace
+              musicBotState={musicBotState}
               musicAudioShare={musicAudioShare}
               localMusicStream={webrtc.localMusicStream}
               remoteMusicStream={webrtc.remoteMusicStream}
               currentUserId={selfUserId}
-              open={spotifyOpen}
+              open={musicBotOpen}
               deafened={webrtc.deafened}
-              onClose={() => setSpotifyOpen(false)}
-              onSetSpotify={handleSetSpotify}
-              onSpotifyPlayback={(payload) => socket?.emit('spotify-playback', payload)}
+              onClose={() => setMusicBotOpen(false)}
+              onPlayTracks={handlePlayMusicTracks}
+              onQueueAdd={handleQueueAddMusic}
+              onQueueRemove={(index) => socket?.emit('music-bot-queue-remove', { index })}
+              onPlaybackControl={(payload) => socket?.emit('music-bot-playback', payload)}
+              onClearMusic={() => socket?.emit('music-bot-clear')}
               onStartMusicAudioShare={webrtc.startMusicAudioShare}
               onStopMusicAudioShare={webrtc.stopMusicAudioShare}
             />

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '../data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(__dirname, '../data');
 const ROOMS_FILE = path.join(DATA_DIR, 'rooms.json');
 
 const ROOM_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -63,6 +63,15 @@ export class RoomManager {
           kickedUsers: new Set(Array.isArray(item.kickedUsers) ? item.kickedUsers : []),
           invitedEmails: new Set(Array.isArray(item.invitedEmails) ? item.invitedEmails : []),
           memberIds: new Set(Array.isArray(item.memberIds) ? item.memberIds : []),
+          musicBotState: item.musicBotState || {
+            currentTrack: null,
+            queue: [],
+            currentIndex: -1,
+            isPlaying: false,
+            position: 0,
+            loadedBy: '',
+            updatedAt: Date.now(),
+          },
           screenShare: {
             active: false,
             sharerId: null,
@@ -107,6 +116,7 @@ export class RoomManager {
         kickedUsers: Array.from(room.kickedUsers),
         mediaState: room.mediaState,
         spotifyState: room.spotifyState,
+        musicBotState: room.musicBotState,
         messages: room.messages.slice(-150),
       }));
       fs.writeFileSync(ROOMS_FILE, JSON.stringify(serializable, null, 2), 'utf8');
@@ -191,6 +201,15 @@ export class RoomManager {
         position: 0,
         updatedAt: now,
       },
+      musicBotState: {
+        currentTrack: null,
+        queue: [],
+        currentIndex: -1,
+        isPlaying: false,
+        position: 0,
+        loadedBy: '',
+        updatedAt: now,
+      },
       musicAudioShare: {
         active: false,
         sharerId: null,
@@ -214,6 +233,111 @@ export class RoomManager {
 
   getRoom(rawId) {
     return this.rooms.get(this.normalizeRoomId(rawId)) || null;
+  }
+
+  restoreRoom(item) {
+    const id = this.normalizeRoomId(item?.id);
+    if (!id) return null;
+    if (this.rooms.has(id)) {
+      const existing = this.rooms.get(id);
+      if (Array.isArray(item.invitedEmails)) {
+        for (const em of item.invitedEmails) {
+          const clean = String(em || '').trim().toLowerCase();
+          if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+            existing.invitedEmails.add(clean);
+          }
+        }
+      }
+      if (item.hostId) existing.memberIds.add(item.hostId);
+      this.scheduleSave();
+      return existing;
+    }
+
+    const now = Date.now();
+    const cleanName = (item.name || '').trim() || 'Matchday Room';
+    const cleanEmails = new Set(
+      (Array.isArray(item.invitedEmails) ? item.invitedEmails : [])
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    );
+    const normalizedPrivacy =
+      item.privacy === 'public' ? 'public' : item.privacy === 'invited' ? 'invited' : 'private';
+
+    const room = {
+      id,
+      name: cleanName.slice(0, 60),
+      privacy: normalizedPrivacy,
+      passcode: null,
+      hostId: item.hostId || '',
+      hostName: (item.hostName || 'Host').trim().slice(0, 32),
+      createdAt: Number(item.createdAt) || now,
+      lastActivityAt: now,
+      allowGuestPlayback: false,
+      allowGuestScreenShare: true,
+      allowAddedMembersAsHost: item.allowAddedMembersAsHost !== false,
+      invitedEmails: cleanEmails,
+      memberIds: new Set(item.hostId ? [item.hostId] : []),
+      participants: new Map(),
+      kickedUsers: new Set(),
+      mediaState: {
+        url: '',
+        embedUrl: '',
+        sourceType: 'none',
+        videoId: '',
+        twitchKind: '',
+        hostname: '',
+        title: '',
+        reason: '',
+        isPlaying: false,
+        currentTime: 0,
+        playbackRate: 1,
+        updatedAt: now,
+      },
+      screenShare: {
+        active: false,
+        sharerId: null,
+        sharerName: null,
+        sharerSocketId: null,
+        startedAt: null,
+      },
+      spotifyState: {
+        url: '',
+        embedUrl: '',
+        kind: '',
+        spotifyId: '',
+        loadedBy: '',
+        isPlaying: false,
+        position: 0,
+        updatedAt: now,
+      },
+      musicBotState: {
+        currentTrack: null,
+        queue: [],
+        currentIndex: -1,
+        isPlaying: false,
+        position: 0,
+        loadedBy: '',
+        updatedAt: now,
+      },
+      musicAudioShare: {
+        active: false,
+        sharerId: null,
+        sharerName: null,
+        sharerSocketId: null,
+      },
+      messages: [
+        {
+          id: crypto.randomUUID(),
+          type: 'system',
+          text: `Server "${cleanName.slice(0, 60)}" restored and ready.`,
+          timestamp: now,
+        },
+      ],
+    };
+
+    this.rooms.set(id, room);
+    this.scheduleSave();
+    return room;
   }
 
   deleteRoom(rawId) {
@@ -299,6 +423,17 @@ export class RoomManager {
       },
       screenShare: { ...room.screenShare },
       spotifyState: { ...room.spotifyState },
+      musicBotState: {
+        ...(room.musicBotState || {
+          currentTrack: null,
+          queue: [],
+          currentIndex: -1,
+          isPlaying: false,
+          position: 0,
+          loadedBy: '',
+          updatedAt: now,
+        }),
+      },
       musicAudioShare: { ...room.musicAudioShare },
       messages: room.messages.slice(-150),
       serverTime: now,

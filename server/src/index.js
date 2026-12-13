@@ -8,6 +8,7 @@ import { Server } from 'socket.io';
 import { RoomManager, pickAvatarColor } from './roomManager.js';
 import { analyzeStreamUrl } from './urlChecker.js';
 import { normalizeEmailList, sendRoomEmail } from './emailService.js';
+import { resolveMusicInput, searchYouTubeMusic } from './musicResolver.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -117,6 +118,48 @@ app.post('/api/rooms', (req, res) => {
   res.status(201).json({
     room: roomManager.serializeRoomSummary(room),
   });
+});
+
+app.post('/api/rooms/restore', (req, res) => {
+  const { rooms } = req.body || {};
+  if (!Array.isArray(rooms)) {
+    return res.status(400).json({ error: 'rooms array is required.' });
+  }
+  const restored = [];
+  for (const item of rooms.slice(0, 40)) {
+    const r = roomManager.restoreRoom(item);
+    if (r) {
+      restored.push({
+        ...roomManager.serializeRoomSummary(r),
+        invitedEmails: Array.from(r.invitedEmails),
+      });
+    }
+  }
+  res.json({ ok: true, rooms: restored });
+});
+
+app.get('/api/music/search', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ tracks: [] });
+  try {
+    const tracks = await searchYouTubeMusic(`${q} audio`, 8);
+    res.json({ ok: true, tracks });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Music search failed.' });
+  }
+});
+
+app.post('/api/music/resolve', async (req, res) => {
+  const input = String(req.body?.input || '').trim();
+  if (!input) {
+    return res.status(400).json({ error: 'Please enter a song name, YouTube Music link, or Spotify link.' });
+  }
+  try {
+    const result = await resolveMusicInput(input);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not resolve music.' });
+  }
 });
 
 app.post('/api/rooms/:roomId/invite-emails', (req, res) => {
@@ -363,6 +406,11 @@ io.on('connection', (socket) => {
 
     room.participants.set(userId, participant);
     room.memberIds.add(userId);
+    let emailAdded = false;
+    if (cleanEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) && !room.invitedEmails.has(cleanEmail)) {
+      room.invitedEmails.add(cleanEmail);
+      emailAdded = true;
+    }
     room.lastActivityAt = Date.now();
     if (isCreatorHost) {
       room.hostName = cleanName;
@@ -375,6 +423,17 @@ io.on('connection', (socket) => {
       roomState: roomManager.serializeFullRoomState(room),
       self: roomManager.serializeParticipant(participant),
     });
+
+    if (emailAdded) {
+      io.to(room.id).emit('room-settings-updated', {
+        allowGuestPlayback: room.allowGuestPlayback,
+        allowGuestScreenShare: room.allowGuestScreenShare,
+        allowAddedMembersAsHost: room.allowAddedMembersAsHost,
+        invitedEmails: Array.from(room.invitedEmails),
+        name: room.name,
+        privacy: room.privacy,
+      });
+    }
 
     if (!isReconnecting) {
       const sysMsg = roomManager.addMessage(room, {
@@ -583,6 +642,154 @@ io.on('connection', (socket) => {
     socket.to(room.id).emit('spotify-playback-synced', {
       spotifyState: { ...room.spotifyState },
     });
+  });
+
+  // Universal Music Bot (Song name, YouTube Music, Spotify -> full synced playback)
+  socket.on('music-bot-play', ({ tracks, replaceQueue = true, startIndex = 0 }, ack) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room) return;
+    const actor = room.participants.get(activeUserId);
+    if (!actor) return;
+
+    const cleanTracks = Array.isArray(tracks) ? tracks.filter((t) => t?.videoId) : [];
+    if (cleanTracks.length === 0) {
+      return ack?.({ ok: false, error: 'No playable track provided.' });
+    }
+
+    const now = Date.now();
+    const existingQueue = Array.isArray(room.musicBotState?.queue) ? room.musicBotState.queue : [];
+    const nextQueue = replaceQueue ? cleanTracks.slice(0, 30) : [...existingQueue, ...cleanTracks].slice(0, 30);
+    const idx = Math.max(0, Math.min(nextQueue.length - 1, Number(startIndex) || 0));
+    const currentTrack = nextQueue[idx] || null;
+
+    room.musicBotState = {
+      currentTrack,
+      queue: nextQueue,
+      currentIndex: idx,
+      isPlaying: true,
+      position: 0,
+      loadedBy: actor.name,
+      updatedAt: now,
+    };
+    room.lastActivityAt = now;
+    roomManager.scheduleSave();
+
+    io.to(room.id).emit('music-bot-updated', { musicBotState: room.musicBotState });
+
+    if (currentTrack) {
+      const sysMsg = roomManager.addMessage(room, {
+        type: 'system',
+        text: `🎵 ${actor.name} played "${currentTrack.title}" in Music Bot.`,
+      });
+      io.to(room.id).emit('chat-message', sysMsg);
+    }
+
+    ack?.({ ok: true, musicBotState: room.musicBotState });
+  });
+
+  socket.on('music-bot-queue-add', ({ tracks }, ack) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room) return;
+    const actor = room.participants.get(activeUserId);
+    if (!actor) return;
+
+    const cleanTracks = Array.isArray(tracks) ? tracks.filter((t) => t?.videoId) : [];
+    if (cleanTracks.length === 0) return ack?.({ ok: false, error: 'No track provided.' });
+
+    const now = Date.now();
+    const prev = room.musicBotState || { currentTrack: null, queue: [], currentIndex: -1, isPlaying: false, position: 0 };
+    const nextQueue = [...(prev.queue || []), ...cleanTracks].slice(0, 30);
+    const shouldAutoPlay = !prev.currentTrack;
+    const nextIndex = shouldAutoPlay ? 0 : prev.currentIndex;
+
+    room.musicBotState = {
+      currentTrack: shouldAutoPlay ? nextQueue[0] : prev.currentTrack,
+      queue: nextQueue,
+      currentIndex: nextIndex,
+      isPlaying: shouldAutoPlay ? true : prev.isPlaying,
+      position: shouldAutoPlay ? 0 : prev.position,
+      loadedBy: actor.name,
+      updatedAt: now,
+    };
+    room.lastActivityAt = now;
+    roomManager.scheduleSave();
+    io.to(room.id).emit('music-bot-updated', { musicBotState: room.musicBotState });
+    ack?.({ ok: true, musicBotState: room.musicBotState });
+  });
+
+  socket.on('music-bot-playback', ({ isPlaying, position, trackIndex }) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room || !room.musicBotState) return;
+
+    const now = Date.now();
+    const state = room.musicBotState;
+    let trackChanged = false;
+
+    if (typeof trackIndex === 'number' && Number.isInteger(trackIndex)) {
+      if (trackIndex >= 0 && trackIndex < state.queue.length) {
+        state.currentIndex = trackIndex;
+        state.currentTrack = state.queue[trackIndex];
+        state.position = 0;
+        state.isPlaying = true;
+        trackChanged = true;
+      }
+    }
+
+    if (typeof isPlaying === 'boolean') state.isPlaying = isPlaying;
+    if (Number.isFinite(position) && position >= 0) state.position = position;
+    state.updatedAt = now;
+    roomManager.scheduleSave();
+
+    if (trackChanged) {
+      io.to(room.id).emit('music-bot-updated', { musicBotState: { ...state } });
+    } else {
+      socket.to(room.id).emit('music-bot-playback-synced', { musicBotState: { ...state } });
+    }
+  });
+
+  socket.on('music-bot-queue-remove', ({ index }) => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room || !room.musicBotState) return;
+    const state = room.musicBotState;
+    if (index < 0 || index >= state.queue.length) return;
+
+    state.queue.splice(index, 1);
+    if (state.queue.length === 0) {
+      state.currentTrack = null;
+      state.currentIndex = -1;
+      state.isPlaying = false;
+      state.position = 0;
+    } else if (index === state.currentIndex) {
+      state.currentIndex = Math.min(index, state.queue.length - 1);
+      state.currentTrack = state.queue[state.currentIndex];
+      state.position = 0;
+    } else if (index < state.currentIndex) {
+      state.currentIndex -= 1;
+    }
+    state.updatedAt = Date.now();
+    roomManager.scheduleSave();
+    io.to(room.id).emit('music-bot-updated', { musicBotState: { ...state } });
+  });
+
+  socket.on('music-bot-clear', () => {
+    if (!activeRoomId || !activeUserId) return;
+    const room = roomManager.getRoom(activeRoomId);
+    if (!room) return;
+    room.musicBotState = {
+      currentTrack: null,
+      queue: [],
+      currentIndex: -1,
+      isPlaying: false,
+      position: 0,
+      loadedBy: '',
+      updatedAt: Date.now(),
+    };
+    roomManager.scheduleSave();
+    io.to(room.id).emit('music-bot-updated', { musicBotState: room.musicBotState });
   });
 
   socket.on('music-audio-start', (_payload, ack) => {

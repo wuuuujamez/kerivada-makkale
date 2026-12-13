@@ -93,6 +93,27 @@ export interface SpotifyState {
   updatedAt: number;
 }
 
+export interface MusicBotTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  duration?: string;
+  thumbnail: string;
+  source: 'youtube' | 'ytmusic' | 'spotify' | 'search';
+  url: string;
+  spotifyUrl?: string;
+}
+
+export interface MusicBotState {
+  currentTrack: MusicBotTrack | null;
+  queue: MusicBotTrack[];
+  currentIndex: number;
+  isPlaying: boolean;
+  position: number;
+  loadedBy: string;
+  updatedAt: number;
+}
+
 export interface MusicAudioShareState {
   active: boolean;
   sharerId: string | null;
@@ -114,6 +135,7 @@ export interface RoomState {
   mediaState: MediaState;
   screenShare: ScreenShareState;
   spotifyState?: SpotifyState;
+  musicBotState?: MusicBotState;
   musicAudioShare?: MusicAudioShareState;
   messages: ChatMessage[];
   serverTime: number;
@@ -151,4 +173,9 @@ export interface RecentRoomEntry {
   name: string;
   joinedAt: number;
   role: 'host' | 'guest';
+  privacy?: 'private' | 'public' | 'invited';
+  hostId?: string;
+  hostName?: string;
+  invitedEmails?: string[];
+  allowAddedMembersAsHost?: boolean;
 }

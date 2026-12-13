@@ -24,10 +24,12 @@ import {
   getSavedEmail,
   getSavedUserProfile,
   removeRecentRoom,
+  saveRecentRoom,
 } from '../utils/identity';
 import CreateRoomModal from '../components/CreateRoomModal';
 import JoinRoomModal from '../components/JoinRoomModal';
 import EditServerModal from '../components/EditServerModal';
+import InstallPromptBanner from '../components/InstallPromptBanner';
 import Avatar from '../components/Avatar';
 import ServerRail from '../components/ServerRail';
 import UserDock from '../components/UserDock';
@@ -111,23 +113,61 @@ export default function LandingPage({
       }
     } catch { }
 
-    const hydrated = await Promise.all(
-      saved.map(async (entry) => {
-        const fromMy = serverMyRooms.find((r) => r.id === entry.id);
-        if (fromMy) return { ...entry, liveSummary: fromMy };
-        try {
-          const res = await fetch(`/api/rooms/${encodeURIComponent(entry.id)}`);
-          if (!res.ok) return { ...entry, liveSummary: null };
-          const data = await res.json();
-          return { ...entry, liveSummary: data.room as ServerWithEmails };
-        } catch {
-          return { ...entry, liveSummary: null };
+    const missingFromServer: RecentRoomEntry[] = [];
+    const hydrated: Array<RecentRoomEntry & { liveSummary?: ServerWithEmails | null }> =
+      await Promise.all(
+        saved.map(async (entry) => {
+          const fromMy = serverMyRooms.find((r) => r.id === entry.id);
+          if (fromMy) return { ...entry, liveSummary: fromMy };
+          try {
+            const res = await fetch(`/api/rooms/${encodeURIComponent(entry.id)}`);
+            if (!res.ok) {
+              if (res.status === 404) missingFromServer.push(entry);
+              return { ...entry, liveSummary: null };
+            }
+            const data = await res.json();
+            return { ...entry, liveSummary: data.room as ServerWithEmails };
+          } catch {
+            return { ...entry, liveSummary: null };
+          }
+        })
+      );
+
+    // Automatically restore any persistent servers if server restarted/redeployed
+    if (missingFromServer.length > 0) {
+      try {
+        const restoreRes = await fetch('/api/rooms/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rooms: missingFromServer }),
+        });
+        if (restoreRes.ok) {
+          const restoreData = await restoreRes.json();
+          const restoredList: ServerWithEmails[] = restoreData.rooms || [];
+          for (const item of hydrated) {
+            if (!item.liveSummary) {
+              const found = restoredList.find((r) => r.id === item.id);
+              if (found) item.liveSummary = found;
+            }
+          }
         }
-      })
-    );
+      } catch {}
+    }
 
     const seenIds = new Set(hydrated.map((r) => r.id));
     for (const sr of serverMyRooms) {
+      // Keep local backup up-to-date for redeploy persistence
+      saveRecentRoom({
+        id: sr.id,
+        name: sr.name,
+        joinedAt: sr.createdAt,
+        role: sr.hostName === profile.displayName ? 'host' : 'guest',
+        privacy: sr.privacy,
+        hostId: (sr as any).hostId,
+        hostName: sr.hostName,
+        invitedEmails: sr.invitedEmails || [],
+        allowAddedMembersAsHost: sr.allowAddedMembersAsHost,
+      });
       if (!seenIds.has(sr.id)) {
         hydrated.push({
           id: sr.id,
@@ -396,7 +436,8 @@ export default function LandingPage({
         )}
 
         {/* Hero Section */}
-        <main className="mx-auto w-full max-w-5xl flex-1 px-6 pb-16 pt-12 lg:pt-16">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-6 pb-16 pt-8 lg:pt-12">
+          <InstallPromptBanner />
           <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#5865f2]/40 bg-[#5865f2]/15 px-3.5 py-1.5 text-xs font-medium text-[#b8c0ff]">
               <Radio className="h-3.5 w-3.5 animate-pulse text-[#23a55a]" />
