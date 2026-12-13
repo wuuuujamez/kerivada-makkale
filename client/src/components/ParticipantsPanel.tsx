@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { LocalAudioPref, Participant } from '../types/watchParty';
 import Avatar from './Avatar';
+import VolumeHoverSlider from './VolumeHoverSlider';
 
 interface ParticipantsPanelProps {
   participants: Participant[];
@@ -308,43 +309,31 @@ export default function ParticipantsPanel({
                 </div>
               </div>
 
-              {/* Per-participant local mute & hover-minimized volume adjuster (affects only your device) */}
+              {/* Per-participant local mute & hover/tap volume adjuster (affects only your device) */}
               {!isSelf && (
-                <div className="group/vol flex items-center justify-between border-t border-white/5 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => onToggleLocalMute(p.id)}
+                <div className="border-t border-white/5 pt-2">
+                  <VolumeHoverSlider
+                    volume={audioPref.volume}
+                    muted={isLocallyMuted}
+                    onToggleMute={() => onToggleLocalMute(p.id)}
+                    onChangeVolume={(v) => onChangeLocalVolume(p.id, v)}
                     title={
                       isLocallyMuted
                         ? `Unmute ${p.name} for you`
-                        : `Hover to adjust ${p.name}'s volume (click to mute)`
+                        : `Adjust ${p.name}'s volume for you`
                     }
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                    ariaLabel={`Volume for ${p.name}`}
+                    className="justify-between"
+                    buttonClassName={
                       isLocallyMuted
-                        ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/30'
-                        : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    {isLocallyMuted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3 text-emerald-400" />}
-                    {isLocallyMuted ? 'Muted for you' : 'Volume'}
-                  </button>
-
-                  <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-2 group-hover/vol:w-36 group-hover/vol:opacity-100">
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={isLocallyMuted ? 0 : audioPref.volume}
-                      onChange={(e) => onChangeLocalVolume(p.id, Number(e.target.value))}
-                      className="h-1.5 w-24 cursor-pointer accent-emerald-400"
-                      aria-label={`Volume for ${p.name}`}
-                    />
-
-                    <span className="font-mono-code w-8 text-right text-[10px] text-slate-400">
-                      {isLocallyMuted ? '0%' : `${Math.round(audioPref.volume * 100)}%`}
-                    </span>
-                  </div>
+                        ? 'rounded-lg px-2 py-1 text-[11px] font-semibold bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/30'
+                        : 'rounded-lg px-2 py-1 text-[11px] font-semibold bg-white/5 text-slate-300 hover:bg-white/10'
+                    }
+                    label={isLocallyMuted ? 'Muted for you' : 'Volume'}
+                    sliderWidthClass="w-20"
+                    expandedWidthClass="group-hover/vol:w-32"
+                    iconSize="xs"
+                  />
                 </div>
               )}
             </div>

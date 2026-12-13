@@ -19,6 +19,7 @@ import {
 import { LocalAudioPref, Participant } from '../types/watchParty';
 import { CallStatus } from '../hooks/useWebRTC';
 import Avatar from './Avatar';
+import VolumeHoverSlider from './VolumeHoverSlider';
 
 const QUICK_REACTIONS = ['⚽', '🔥', '👏', '😱', '🏆', '🎉'];
 
@@ -193,44 +194,29 @@ function VideoTile({
         </div>
       )}
 
-      {/* Per-user local mute & hover-minimized volume adjuster (only affects your audio) */}
+      {/* Per-user local mute & hover/tap volume adjuster (only affects your audio) */}
       {!isSelf && (
-        <div className="group/vol absolute right-1.5 top-1.5 z-20 flex items-center rounded-lg bg-black/70 px-1.5 py-1 backdrop-blur-md">
-          <button
-            type="button"
-            onClick={onToggleLocalMute}
-            title={
-              isLocallyMuted
-                ? `Unmute ${participant.name} for you`
-                : `Hover to adjust ${participant.name}'s volume (click to mute)`
-            }
-            className={`rounded p-0.5 transition ${
-              isLocallyMuted
-                ? 'bg-rose-500 text-white hover:bg-rose-400'
-                : 'text-emerald-400 hover:bg-white/10'
-            }`}
-          >
-            {isLocallyMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-          </button>
-
-          <div className="flex w-0 items-center gap-1.5 overflow-hidden opacity-0 transition-all duration-200 group-hover/vol:ml-1.5 group-hover/vol:w-24 group-hover/vol:opacity-100">
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={isLocallyMuted ? 0 : localAudioPref.volume}
-              onChange={(e) => onChangeLocalVolume(Number(e.target.value))}
-              className="h-1 w-14 cursor-pointer accent-emerald-400"
-              title={`Adjust ${participant.name}'s volume for you (${isLocallyMuted ? '0' : Math.round(localAudioPref.volume * 100)}%)`}
-              aria-label={`Volume for ${participant.name}`}
-            />
-
-            <span className="font-mono-code w-7 text-right text-[10px] font-semibold text-slate-200">
-              {isLocallyMuted ? '0%' : `${Math.round(localAudioPref.volume * 100)}%`}
-            </span>
-          </div>
-        </div>
+        <VolumeHoverSlider
+          volume={deafened ? 0 : localAudioPref.volume}
+          muted={isLocallyMuted}
+          onToggleMute={onToggleLocalMute}
+          onChangeVolume={onChangeLocalVolume}
+          title={
+            isLocallyMuted
+              ? `Unmute ${participant.name} for you`
+              : `Adjust ${participant.name}'s volume for you`
+          }
+          ariaLabel={`Volume for ${participant.name}`}
+          className="absolute right-1.5 top-1.5 z-20 rounded-lg bg-black/70 px-1.5 py-1 backdrop-blur-md"
+          buttonClassName={
+            isLocallyMuted
+              ? 'rounded p-0.5 bg-rose-500 text-white hover:bg-rose-400'
+              : 'rounded p-0.5 text-emerald-400 hover:bg-white/10'
+          }
+          sliderWidthClass="w-16"
+          expandedWidthClass="group-hover/vol:w-24"
+          iconSize="sm"
+        />
       )}
     </div>
   );

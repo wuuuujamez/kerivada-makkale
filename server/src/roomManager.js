@@ -509,7 +509,7 @@ export class RoomManager {
         }
         onRemoved(participant, null);
       }
-    }, 10000);
+    }, 30000);
     this.disconnectTimers.set(key, timer);
   }
 }

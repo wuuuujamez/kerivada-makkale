@@ -9,6 +9,47 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
 
+function isSlowNetwork(): boolean {
+  const conn = (navigator as any).connection;
+  if (!conn) return false;
+  if (conn.saveData) return true;
+  return conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g' || conn.effectiveType === '3g';
+}
+
+function getAdaptiveVideoConstraints(): MediaTrackConstraints {
+  const slow = isSlowNetwork();
+  return {
+    width: { ideal: slow ? 320 : 480 },
+    height: { ideal: slow ? 180 : 270 },
+    frameRate: { ideal: slow ? 12 : 18, max: 24 },
+  };
+}
+
+function applySenderBitrateCaps(pc: RTCPeerConnection) {
+  const slow = isSlowNetwork();
+  const maxVideoBitrate = slow ? 160_000 : 380_000;
+  const maxAudioBitrate = slow ? 32_000 : 48_000;
+  for (const sender of pc.getSenders()) {
+    if (!sender.track) continue;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      if (sender.track.kind === 'video') {
+        params.degradationPreference = 'maintain-framerate';
+        params.encodings[0].maxBitrate = maxVideoBitrate;
+        if (slow) params.encodings[0].maxFramerate = 12;
+      } else if (sender.track.kind === 'audio') {
+        params.encodings[0].maxBitrate = maxAudioBitrate;
+      }
+      sender.setParameters(params).catch(() => {});
+    } catch {
+      // Ignore browsers that disallow setParameters on certain senders
+    }
+  }
+}
+
 export type CallStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting';
 
 interface StreamMeta {
@@ -157,6 +198,7 @@ export function useWebRTC({
         const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
         if (pc.signalingState !== 'stable') return;
         await pc.setLocalDescription(offer);
+        applySenderBitrateCaps(pc);
         socket.emit('webrtc-offer', {
           roomId,
           targetSocketId: remoteSocketId,
@@ -485,7 +527,7 @@ export function useWebRTC({
       try {
           rawStream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
+            video: getAdaptiveVideoConstraints(),
           });
           hasAudio = rawStream.getAudioTracks().length > 0;
           hasVideo = rawStream.getVideoTracks().length > 0;
@@ -648,7 +690,7 @@ export function useWebRTC({
   const enableCameraHardware = useCallback(async (): Promise<boolean> => {
     try {
       const videoStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
+        video: getAdaptiveVideoConstraints(),
       });
       const track = videoStream.getVideoTracks()[0];
       if (!track) return false;

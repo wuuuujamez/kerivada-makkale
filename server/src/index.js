@@ -24,8 +24,9 @@ const io = new Server(server, {
     methods: ['GET', 'POST'],
   },
   maxHttpBufferSize: 5e6,
-  pingInterval: 10000,
-  pingTimeout: 10000,
+  pingInterval: 25000,
+  pingTimeout: 60000,
+  perMessageDeflate: true,
 });
 
 const roomManager = new RoomManager();

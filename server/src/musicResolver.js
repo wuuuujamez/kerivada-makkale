@@ -173,7 +173,7 @@ async function searchInvidiousFallback(query, limit = 8) {
     try {
       const res = await fetch(
         `${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
-        { signal: AbortSignal.timeout(4500) }
+        { signal: AbortSignal.timeout(8000) }
       );
       if (!res.ok) continue;
       const items = await res.json();
@@ -203,7 +203,7 @@ async function fetchFuzzySongSuggestions(query, limit = 6) {
   try {
     const res = await fetch(
       `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=${limit}`,
-      { signal: AbortSignal.timeout(4000) }
+      { signal: AbortSignal.timeout(8000) }
     );
     if (res.ok) {
       const data = await res.json();
@@ -226,7 +226,7 @@ async function fetchFuzzySongSuggestions(query, limit = 6) {
     try {
       const res = await fetch(
         `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=${limit}`,
-        { signal: AbortSignal.timeout(4000) }
+        { signal: AbortSignal.timeout(8000) }
       );
       if (res.ok) {
         const data = await res.json();

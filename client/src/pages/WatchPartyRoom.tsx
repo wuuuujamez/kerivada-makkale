@@ -224,6 +224,8 @@ export default function WatchPartyRoom({
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
+      reconnectionDelayMax: 8000,
+      timeout: 30000,
     });
     setSocket(s);
 
