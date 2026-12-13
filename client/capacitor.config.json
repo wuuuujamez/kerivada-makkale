@@ -1,0 +1,11 @@
+{
+  "appId": "com.kerivada.makkale",
+  "appName": "Kerivada Makkale",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

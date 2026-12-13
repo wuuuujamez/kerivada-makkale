@@ -1,9 +1,17 @@
 {
   "name": "കേറിവാട മക്കളെ",
   "short_name": "കേറിവാട മക്കളെ",
-  "description": "Real-time watch party, voice & video calls, screen sharing, and Spotify space.",
+  "description": "Real-time watch party, voice & video calls, screen sharing, and Music Bot.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#1e1f22",
-  "theme_color": "#5865f2"
+  "theme_color": "#5865f2",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

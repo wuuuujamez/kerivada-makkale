@@ -1,0 +1,105 @@
+name: Build Android APK & Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Live Server URL (e.g. https://your-app.onrender.com)'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'client/**'
+      - 'desktop/**'
+      - '.github/workflows/build-apps.yml'
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install & build client
+        run: |
+          npm --prefix client install
+          npm --prefix client run build
+
+      - name: Configure Capacitor Android
+        working-directory: client
+        env:
+          SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: |
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          if [ -n "$SERVER_URL" ]; then
+            node -e '
+              const fs = require("fs");
+              const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+              cfg.server = { ...(cfg.server || {}), url: process.env.SERVER_URL, cleartext: true };
+              fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
+            '
+          fi
+          npx cap add android
+          npx cap sync android
+
+      - name: Add Android Camera, Mic & Foreground permissions
+        working-directory: client/android/app/src/main
+        run: |
+          node -e '
+            const fs = require("fs");
+            let xml = fs.readFileSync("AndroidManifest.xml", "utf8");
+            const perms = [
+              "android.permission.INTERNET",
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.WAKE_LOCK",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.FOREGROUND_SERVICE"
+            ];
+            for (const p of perms) {
+              if (!xml.includes(p)) {
+                xml = xml.replace("<application", `<uses-permission android:name="${p}" />\n    <application`);
+              }
+            }
+            fs.writeFileSync("AndroidManifest.xml", xml);
+          '
+
+      - name: Build Debug APK
+        working-directory: client/android
+        run: ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kerivada-Makkale-APK
+          path: client/android/app/build/outputs/apk/debug/app-debug.apk
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install desktop dependencies & build EXE
+        run: |
+          npm --prefix desktop install
+          npm --prefix desktop run build:win
+
+      - name: Upload EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kerivada-Makkale-Windows-EXE
+          path: desktop/dist/*.exe
