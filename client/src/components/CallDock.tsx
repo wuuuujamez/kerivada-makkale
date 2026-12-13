@@ -95,10 +95,12 @@ function VideoTile({
     stream.addEventListener('addtrack', handleAddTrack);
     document.addEventListener('visibilitychange', handleVisibility);
     audioEl.addEventListener('pause', handleAudioPause);
+    window.addEventListener('pointerdown', handleVisibility, { passive: true });
     return () => {
       stream.removeEventListener('addtrack', handleAddTrack);
       document.removeEventListener('visibilitychange', handleVisibility);
       audioEl.removeEventListener('pause', handleAudioPause);
+      window.removeEventListener('pointerdown', handleVisibility);
     };
   }, [stream, isSelf, participant.micOn]);
 

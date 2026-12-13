@@ -40,8 +40,10 @@ export async function createNoiseSuppressionPipeline(
     };
   }
 
+  const isMobileDevice =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-  if (!AudioCtx || !AudioWorkletNode) {
+  if (isMobileDevice || !AudioCtx || !AudioWorkletNode) {
     return {
       processedStream: rawStream,
       setEnabled: () => {},
