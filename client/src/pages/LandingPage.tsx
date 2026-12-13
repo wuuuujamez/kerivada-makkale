@@ -30,6 +30,7 @@ import CreateRoomModal from '../components/CreateRoomModal';
 import JoinRoomModal from '../components/JoinRoomModal';
 import EditServerModal from '../components/EditServerModal';
 import InstallPromptBanner from '../components/InstallPromptBanner';
+import { copyTextReliable } from '../utils/clipboard';
 import Avatar from '../components/Avatar';
 import ServerRail from '../components/ServerRail';
 import UserDock from '../components/UserDock';
@@ -654,11 +655,11 @@ export default function LandingPage({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const link = `${window.location.origin}/room/${contextMenu.server.id}`;
-                navigator.clipboard?.writeText(link);
+                const ok = await copyTextReliable(link);
                 setContextMenu(null);
-                showActionToast('Invite link copied!');
+                showActionToast(ok ? 'Invite link copied!' : `Link: ${link}`);
               }}
               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#dbdee1] hover:bg-[#5865f2] hover:text-white"
             >

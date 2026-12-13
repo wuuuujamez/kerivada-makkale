@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { copyTextReliable } from '../utils/clipboard';
 import { Check, Copy, ExternalLink, Mail, Send, X } from 'lucide-react';
 
 interface SendEmailModalProps {
@@ -180,10 +181,12 @@ export default function SendEmailModal({
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(`${subject}\n\n${message}`);
-                        setCopiedBody(true);
-                        setTimeout(() => setCopiedBody(false), 1800);
+                      onClick={async () => {
+                        const ok = await copyTextReliable(`${subject}\n\n${message}`);
+                        if (ok) {
+                          setCopiedBody(true);
+                          setTimeout(() => setCopiedBody(false), 1800);
+                        }
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-slate-200 hover:bg-white/10"
                     >

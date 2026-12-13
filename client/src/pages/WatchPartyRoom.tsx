@@ -47,6 +47,7 @@ import {
   saveEmail,
   saveRecentRoom,
 } from '../utils/identity';
+import { copyTextReliable } from '../utils/clipboard';
 import { useWebRTC } from '../hooks/useWebRTC';
 import VideoPlayerStage from '../components/VideoPlayerStage';
 import CallDock, { VideoTilesGrid } from '../components/CallDock';
@@ -508,20 +509,28 @@ export default function WatchPartyRoom({
     showToast('Resynchronized with host playback.');
   }
 
-  function handleCopyCode() {
+  async function handleCopyCode() {
     const code = roomMeta?.id || roomId;
-    navigator.clipboard?.writeText(code);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 1800);
+    const ok = await copyTextReliable(code);
+    if (ok) {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    } else {
+      showToast(`Room code: ${code}`);
+    }
   }
 
-  function handleCopyInviteLink() {
+  async function handleCopyInviteLink() {
     const code = roomMeta?.id || roomId;
     const link = `${window.location.origin}/room/${code}`;
-    navigator.clipboard?.writeText(link);
-    setCopiedLink(true);
-    showToast('Invitation link copied to clipboard!');
-    setTimeout(() => setCopiedLink(false), 1800);
+    const ok = await copyTextReliable(link);
+    if (ok) {
+      setCopiedLink(true);
+      showToast('Invitation link copied to clipboard!');
+      setTimeout(() => setCopiedLink(false), 1800);
+    } else {
+      showToast(`Invite link: ${link}`);
+    }
   }
 
   function handleToggleLocalMute(targetUserId: string) {
@@ -924,13 +933,14 @@ export default function WatchPartyRoom({
                   </div>
 
                   {/* Primary Call Window when Share Screen / Stream is minimized */}
-                  <div className="flex min-h-[340px] flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2b2d31]">
+                  <div className="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2b2d31]">
                     <VideoTilesGrid
                       participants={participants}
                       selfUserId={selfUserId}
                       inCall={webrtc.inCall}
                       deafened={webrtc.deafened}
                       compact={false}
+                      wide
                       localMediaStream={webrtc.localMediaStream}
                       remoteCameraStreams={webrtc.remoteCameraStreams}
                       peerStatuses={webrtc.peerStatuses}

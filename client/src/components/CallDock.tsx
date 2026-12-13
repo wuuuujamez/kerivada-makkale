@@ -228,6 +228,7 @@ interface VideoTilesGridProps {
   inCall: boolean;
   deafened: boolean;
   compact?: boolean;
+  wide?: boolean;
   localMediaStream: MediaStream | null;
   remoteCameraStreams: Record<string, MediaStream>;
   peerStatuses: Record<string, string>;
@@ -244,6 +245,7 @@ export function VideoTilesGrid({
   inCall,
   deafened,
   compact = false,
+  wide = false,
   localMediaStream,
   remoteCameraStreams,
   peerStatuses,
@@ -294,8 +296,8 @@ export function VideoTilesGrid({
         className={`grid gap-2.5 ${
           compact
             ? 'grid-cols-2'
-            : callParticipants.length <= 2
-              ? 'grid-cols-1'
+            : wide
+              ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
               : 'grid-cols-2'
         }`}
       >
