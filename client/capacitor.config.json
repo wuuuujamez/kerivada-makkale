@@ -3,7 +3,9 @@
   "appName": "Kerivada Makkale",
   "webDir": "dist",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "url": "https://kerivada-makkale.onrender.com",
+    "cleartext": true
   },
   "android": {
     "allowMixedContent": true

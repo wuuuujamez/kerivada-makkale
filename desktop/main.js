@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, desktopCapturer, ipcMain, Menu, session } = require('electron');
 
+const DEFAULT_SERVER_URL = 'https://kerivada-makkale.onrender.com';
 const CONFIG_PATH = path.join(app.getPath('userData'), 'server-url.json');
 
 function getSavedServerUrl() {
@@ -12,7 +13,7 @@ function getSavedServerUrl() {
       if (data?.url) return data.url;
     }
   } catch {}
-  return '';
+  return DEFAULT_SERVER_URL;
 }
 
 function saveServerUrl(url) {
