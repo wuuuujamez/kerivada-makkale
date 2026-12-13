@@ -1,34 +1,115 @@
-// Minimal silent WAV (1 sample, 8kHz PCM) to hold mobile OS media/audio focus in background
-const SILENT_WAV_DATA_URI =
-  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-
+// Generate a real 2-second silent WAV Blob URL so mobile OSes (Android Chrome / iOS Safari)
+// recognize an active >1s media playback session and keep WebRTC mic & speaker alive in background.
+let silentWavUrl: string | null = null;
 let keepAliveAudio: HTMLAudioElement | null = null;
+let keepAliveCtx: AudioContext | null = null;
+let gestureBound = false;
+let shouldKeepAlive = false;
 
-export function startBackgroundAudioKeepAlive(): void {
-  if (typeof document === 'undefined') return;
+function getSilentWavUrl(): string {
+  if (silentWavUrl) return silentWavUrl;
+  const sampleRate = 8000;
+  const numSamples = sampleRate * 2; // 2 seconds
+  const buffer = new ArrayBuffer(44 + numSamples);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true); // 8-bit
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples, true);
+
+  // 0x80 is digital silence for unsigned 8-bit PCM
+  new Uint8Array(buffer, 44).fill(0x80);
+
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  silentWavUrl = URL.createObjectURL(blob);
+  return silentWavUrl;
+}
+
+function unlockAndPlayNow() {
+  if (!shouldKeepAlive || typeof document === 'undefined') return;
   try {
     if (!keepAliveAudio) {
       keepAliveAudio = document.createElement('audio');
-      keepAliveAudio.src = SILENT_WAV_DATA_URI;
+      keepAliveAudio.src = getSilentWavUrl();
       keepAliveAudio.loop = true;
-      keepAliveAudio.volume = 0.001;
+      keepAliveAudio.volume = 0.01;
       keepAliveAudio.setAttribute('playsinline', 'true');
+      keepAliveAudio.setAttribute('webkit-playsinline', 'true');
       keepAliveAudio.style.display = 'none';
       document.body.appendChild(keepAliveAudio);
     }
-    keepAliveAudio.play().catch(() => {});
+    if (keepAliveAudio.paused) {
+      keepAliveAudio.play().catch(() => {});
+    }
+
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (AudioCtx) {
+      if (!keepAliveCtx) {
+        keepAliveCtx = new AudioCtx();
+        const osc = keepAliveCtx.createOscillator();
+        const gain = keepAliveCtx.createGain();
+        gain.gain.value = 0.00001;
+        osc.connect(gain);
+        gain.connect(keepAliveCtx.destination);
+        osc.start();
+      }
+      if (keepAliveCtx.state === 'suspended') {
+        keepAliveCtx.resume().catch(() => {});
+      }
+    }
   } catch {
-    // Ignore autoplay blocks until next user gesture
+    // Will retry on next user gesture
   }
 }
 
+function onUserGesture() {
+  if (shouldKeepAlive) {
+    unlockAndPlayNow();
+  }
+}
+
+export function startBackgroundAudioKeepAlive(): void {
+  shouldKeepAlive = true;
+  if (typeof window !== 'undefined' && !gestureBound) {
+    gestureBound = true;
+    window.addEventListener('pointerdown', onUserGesture, { passive: true });
+    window.addEventListener('touchstart', onUserGesture, { passive: true });
+    window.addEventListener('keydown', onUserGesture, { passive: true });
+  }
+  unlockAndPlayNow();
+}
+
 export function stopBackgroundAudioKeepAlive(): void {
-  if (!keepAliveAudio) return;
-  try {
-    keepAliveAudio.pause();
-    keepAliveAudio.remove();
-  } catch {}
-  keepAliveAudio = null;
+  shouldKeepAlive = false;
+  if (keepAliveAudio) {
+    try {
+      keepAliveAudio.pause();
+      keepAliveAudio.remove();
+    } catch {}
+    keepAliveAudio = null;
+  }
+  if (keepAliveCtx) {
+    try {
+      keepAliveCtx.close();
+    } catch {}
+    keepAliveCtx = null;
+  }
 }
 
 export function updateBackgroundMediaSession({

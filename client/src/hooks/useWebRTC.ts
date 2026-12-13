@@ -499,6 +499,7 @@ export function useWebRTC({
   // Join voice & video call
   const joinCall = useCallback(async (options?: { startMuted?: boolean }) => {
     if (!socket || inCallRef.current) return;
+    startBackgroundAudioKeepAlive();
     setCallStatus('connecting');
     setPermissionNotice(null);
 
@@ -624,6 +625,7 @@ export function useWebRTC({
   }, [socket, closePeer, syncTracksToPeer]);
 
   const toggleMic = useCallback(async () => {
+    startBackgroundAudioKeepAlive();
     if (!inCallRef.current) {
       await joinCall();
       return;
@@ -1014,7 +1016,16 @@ export function useWebRTC({
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
+    // Heartbeat while in call so mobile OS doesn't suspend WebAudio / Mic in background
+    const keepAliveInterval = inCall
+      ? setInterval(() => {
+          startBackgroundAudioKeepAlive();
+          noisePipelineRef.current?.resume();
+        }, 2500)
+      : null;
+
     return () => {
+      if (keepAliveInterval) clearInterval(keepAliveInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
       if (!inCall) {
         stopBackgroundAudioKeepAlive();
