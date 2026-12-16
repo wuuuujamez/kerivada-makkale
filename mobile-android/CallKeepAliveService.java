@@ -12,15 +12,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
-import android.media.AudioFocusRequest;
-import android.media.AudioFormat;
 import android.media.AudioManager;
-import android.media.AudioTrack;
-import android.media.MediaMetadata;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -51,16 +44,9 @@ public class CallKeepAliveService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
-    private boolean audioFocusAcquired = false;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable routingCheckRunnable = this::syncAudioRouting;
-
-    private MediaSession callMediaSession;
-    private volatile boolean keepAliveRunning = false;
-    private Thread audioKeepAliveThread;
-    private volatile AudioTrack silentAudioTrack;
 
     private boolean foregroundStarted = false;
     private boolean micForegroundBound = false;
@@ -69,18 +55,11 @@ public class CallKeepAliveService extends Service {
     private boolean currentMicOn = false;
     private boolean currentDeafened = false;
 
-    private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-            syncAudioRouting();
-        }
-    };
-
     @Override
     public void onCreate() {
         super.onCreate();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createNotificationChannel();
-        initMediaSession();
     }
 
     @Override
@@ -129,9 +108,6 @@ public class CallKeepAliveService extends Service {
         }
 
         acquireLocks();
-        acquireAudioFocusOnce();
-        startSilentAudioKeepAlive();
-        updateMediaSessionState();
 
         Notification notification = buildNotification();
         boolean hasMicPerm = ContextCompat.checkSelfPermission(
@@ -152,8 +128,8 @@ public class CallKeepAliveService extends Service {
             }
         }
 
-        // Chromium's AudioManagerAndroid settles MODE_IN_COMMUNICATION 200-900ms after getUserMedia;
-        // re-sync loudspeaker/headset routing so voice never gets stuck in the earpiece.
+        // Chromium owns AudioFocus & AudioTrack inside WebView; only keep speakerphone routing sane
+        // when Chromium enters MODE_IN_COMMUNICATION for mic capture (never call requestAudioFocus here!).
         syncAudioRouting();
         mainHandler.removeCallbacks(routingCheckRunnable);
         if (currentMicOn || prevMicOn != currentMicOn || !foregroundStarted) {
@@ -176,7 +152,7 @@ public class CallKeepAliveService extends Service {
                 micForegroundBound = hasMicPerm;
                 return;
             } catch (Exception ignored) {
-                // Starting MICROPHONE FGS from background can throw on Android 14+; fall back safely to MEDIA_PLAYBACK
+                // Fall back to MEDIA_PLAYBACK if starting MICROPHONE FGS while backgrounded
             }
             try {
                 startForeground(NOTIFICATION_ID, notification, mediaOnly);
@@ -197,10 +173,7 @@ public class CallKeepAliveService extends Service {
         mainHandler.removeCallbacks(routingCheckRunnable);
         foregroundStarted = false;
         micForegroundBound = false;
-        stopSilentAudioKeepAlive();
-        releaseMediaSession();
         restoreNormalAudioRouting();
-        releaseAudioFocus();
         releaseLocks();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -218,10 +191,7 @@ public class CallKeepAliveService extends Service {
         mainHandler.removeCallbacks(routingCheckRunnable);
         foregroundStarted = false;
         micForegroundBound = false;
-        stopSilentAudioKeepAlive();
-        releaseMediaSession();
         restoreNormalAudioRouting();
-        releaseAudioFocus();
         releaseLocks();
         super.onDestroy();
     }
@@ -229,48 +199,6 @@ public class CallKeepAliveService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
-    }
-
-    private void acquireAudioFocusOnce() {
-        if (audioManager == null || audioFocusAcquired) return;
-        try {
-            int result;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (focusRequest == null) {
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build();
-                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attrs)
-                        .setWillPauseWhenDucked(false)
-                        .setOnAudioFocusChangeListener(focusChangeListener)
-                        .build();
-                }
-                result = audioManager.requestAudioFocus(focusRequest);
-            } else {
-                result = audioManager.requestAudioFocus(
-                    focusChangeListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-                );
-            }
-            audioFocusAcquired = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void releaseAudioFocus() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-                audioManager.abandonAudioFocusRequest(focusRequest);
-            } else {
-                audioManager.abandonAudioFocus(focusChangeListener);
-            }
-        } catch (Exception ignored) {
-        }
-        audioFocusAcquired = false;
     }
 
     private boolean isExternalHeadsetConnected() {
@@ -306,8 +234,8 @@ public class CallKeepAliveService extends Service {
         if (audioManager == null) return;
         try {
             int mode = audioManager.getMode();
-            // Do NOT force MODE_NORMAL while WebRTC mic capture holds MODE_IN_COMMUNICATION;
-            // instead route output to the main loudspeaker unless a wired/Bluetooth headset is connected.
+            // Only steer speaker output when Chromium actually switched to MODE_IN_COMMUNICATION;
+            // never steal AudioFocus or alter AudioManager mode while WebView streams are playing.
             if (mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_IN_CALL) {
                 if (isExternalHeadsetConnected()) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -347,173 +275,7 @@ public class CallKeepAliveService extends Service {
                 audioManager.clearCommunicationDevice();
             }
             audioManager.setSpeakerphoneOn(false);
-            audioManager.setMode(AudioManager.MODE_NORMAL);
         } catch (Exception ignored) {
-        }
-    }
-
-    private void initMediaSession() {
-        try {
-            callMediaSession = new MediaSession(this, "KerivadaMakkaleVoice");
-            callMediaSession.setCallback(new MediaSession.Callback() {
-                @Override
-                public void onPlay() {
-                    broadcastMediaAction("toggle-mic");
-                }
-
-                @Override
-                public void onPause() {
-                    broadcastMediaAction("toggle-mic");
-                }
-
-                @Override
-                public void onStop() {
-                    broadcastMediaAction("disconnect");
-                    stopServiceCleanly();
-                }
-            });
-            callMediaSession.setActive(true);
-            updateMediaSessionState();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void broadcastMediaAction(String action) {
-        try {
-            Intent br = new Intent(BROADCAST_CALL_ACTION);
-            br.setPackage(getPackageName());
-            br.putExtra(EXTRA_ACTION, action);
-            sendBroadcast(br);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void updateMediaSessionState() {
-        if (callMediaSession == null) return;
-        try {
-            String statusText = currentDeafened
-                ? "Deafened"
-                : currentMicOn
-                    ? "Mic ON • Speaker Active"
-                    : "Mic Muted • Speaker Active";
-
-            MediaMetadata meta = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, "Voice Connected • " + currentRoomName)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, statusText)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, "kerivada makkale")
-                .build();
-            callMediaSession.setMetadata(meta);
-
-            PlaybackState state = new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP)
-                .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
-                .build();
-            callMediaSession.setPlaybackState(state);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void releaseMediaSession() {
-        if (callMediaSession == null) return;
-        try {
-            PlaybackState stopped = new PlaybackState.Builder()
-                .setState(PlaybackState.STATE_STOPPED, 0, 0f)
-                .build();
-            callMediaSession.setPlaybackState(stopped);
-            callMediaSession.setActive(false);
-            callMediaSession.release();
-        } catch (Exception ignored) {
-        }
-        callMediaSession = null;
-    }
-
-    // Native silent AudioTrack keeps Android AudioFlinger active for this UID when minimized or screen off,
-    // preventing Samsung/Xiaomi OEM app freezers from suspending WebView audio playback or WebRTC threads.
-    private synchronized void startSilentAudioKeepAlive() {
-        if (keepAliveRunning) return;
-        keepAliveRunning = true;
-        audioKeepAliveThread = new Thread(() -> {
-            AudioTrack track = null;
-            try {
-                int sampleRate = 8000;
-                int minBuf = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                );
-                int bufSize = Math.max(minBuf > 0 ? minBuf : 3200, 3200);
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build();
-                AudioFormat format = new AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    track = new AudioTrack.Builder()
-                        .setAudioAttributes(attrs)
-                        .setAudioFormat(format)
-                        .setBufferSizeInBytes(bufSize)
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .build();
-                } else {
-                    track = new AudioTrack(
-                        AudioManager.STREAM_MUSIC,
-                        sampleRate,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        bufSize,
-                        AudioTrack.MODE_STREAM
-                    );
-                }
-                silentAudioTrack = track;
-                if (track.getState() != AudioTrack.STATE_INITIALIZED) {
-                    return;
-                }
-                track.play();
-                byte[] silence = new byte[3200]; // 200ms of digital zero PCM at 8kHz 16-bit mono
-                while (keepAliveRunning && !Thread.currentThread().isInterrupted()) {
-                    int written = track.write(silence, 0, silence.length);
-                    if (written < 0) {
-                        break;
-                    }
-                }
-            } catch (Exception ignored) {
-            } finally {
-                silentAudioTrack = null;
-                if (track != null) {
-                    try {
-                        track.pause();
-                        track.flush();
-                        track.stop();
-                    } catch (Exception ignored) {
-                    }
-                    try {
-                        track.release();
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-        }, "KerivadaAudioKeepAlive");
-        audioKeepAliveThread.setDaemon(true);
-        audioKeepAliveThread.start();
-    }
-
-    private synchronized void stopSilentAudioKeepAlive() {
-        keepAliveRunning = false;
-        AudioTrack track = silentAudioTrack;
-        if (track != null) {
-            try {
-                track.pause();
-                track.stop();
-            } catch (Exception ignored) {
-            }
-        }
-        if (audioKeepAliveThread != null) {
-            audioKeepAliveThread.interrupt();
-            audioKeepAliveThread = null;
         }
     }
 

@@ -204,11 +204,7 @@ export function useWebRTC({
       if (!socket) return;
       try {
         makingOfferRef.current.set(remoteSocketId, true);
-        const offer = await pc.createOffer({
-          ...(iceRestart ? { iceRestart: true } : {}),
-          offerToReceiveAudio: true,
-          offerToReceiveVideo: true,
-        });
+        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
         if (pc.signalingState !== 'stable') return;
         await pc.setLocalDescription(offer);
         applySenderBitrateCaps(pc);
@@ -248,17 +244,18 @@ export function useWebRTC({
 
       pc.ontrack = (event) => {
         const stream = event.streams?.[0];
-        if (!stream) return;
+        const track = event.track;
+        if (!track) return;
         const meta = peerMetaRef.current.get(remoteSocketId);
 
-        if (meta?.screenStreamId && stream.id === meta.screenStreamId) {
+        if (stream && meta?.screenStreamId && stream.id === meta.screenStreamId) {
           setRemoteScreenStream(stream);
           stream.onremovetrack = () => {
             if (stream.getTracks().length === 0) {
               setRemoteScreenStream((cur) => (cur?.id === stream.id ? null : cur));
             }
           };
-        } else if (meta?.musicStreamId && stream.id === meta.musicStreamId) {
+        } else if (stream && meta?.musicStreamId && stream.id === meta.musicStreamId) {
           setRemoteMusicStream(new MediaStream(stream.getAudioTracks()));
           stream.onremovetrack = () => {
             if (stream.getAudioTracks().length === 0) {
@@ -266,7 +263,6 @@ export function useWebRTC({
             }
           };
         } else {
-          const track = event.track;
           setRemoteCameraStreams((prev) => {
             const existing = prev[remoteSocketId];
             const keptTracks = existing
@@ -288,14 +284,16 @@ export function useWebRTC({
               return { ...prev, [remoteSocketId]: new MediaStream(live) };
             });
           };
-          stream.onremovetrack = (ev) => {
-            setRemoteCameraStreams((prev) => {
-              const existing = prev[remoteSocketId];
-              if (!existing) return prev;
-              const live = existing.getTracks().filter((t) => t.readyState !== 'ended' && t.id !== ev.track.id);
-              return { ...prev, [remoteSocketId]: new MediaStream(live) };
-            });
-          };
+          if (stream) {
+            stream.onremovetrack = (ev) => {
+              setRemoteCameraStreams((prev) => {
+                const existing = prev[remoteSocketId];
+                if (!existing) return prev;
+                const live = existing.getTracks().filter((t) => t.readyState !== 'ended' && t.id !== ev.track.id);
+                return { ...prev, [remoteSocketId]: new MediaStream(live) };
+              });
+            };
+          }
         }
       };
 
@@ -368,7 +366,7 @@ export function useWebRTC({
 
     const handlePeerJoinedCall = async ({ socketId }: { socketId: string }) => {
       if (!socketId || socketId === socket.id) return;
-      if (inCallRef.current || localScreenRef.current) {
+      if (localMediaRef.current || localScreenRef.current || localMusicRef.current) {
         const pc = getOrCreatePeer(socketId);
         syncTracksToPeer(pc);
         await sendOfferToPeer(socketId, pc);
@@ -544,7 +542,7 @@ export function useWebRTC({
       const targetSockets = participants
         .filter((p) => p.online && p.inCall && p.socketId !== socket.id)
         .map((p) => p.socketId);
-      if (targetSockets.length > 0) {
+      if (targetSockets.length > 0 && (localMediaRef.current || localScreenRef.current || localMusicRef.current)) {
         renegotiateAllPeers(targetSockets);
       }
     }
@@ -580,11 +578,13 @@ export function useWebRTC({
 
       socket.emit('call-join', { micOn: false, camOn: false });
 
-      const targetSockets = participantsRef.current
-        .filter((p) => p.online && p.inCall && p.socketId !== socket.id)
-        .map((p) => p.socketId);
-      if (targetSockets.length > 0) {
-        await renegotiateAllPeers(targetSockets);
+      if (localScreenRef.current || localMusicRef.current) {
+        const targetSockets = participantsRef.current
+          .filter((p) => p.online && p.inCall && p.socketId !== socket.id)
+          .map((p) => p.socketId);
+        if (targetSockets.length > 0) {
+          await renegotiateAllPeers(targetSockets);
+        }
       }
       return;
     }

@@ -25,7 +25,6 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean callActive = false;
     private volatile boolean isInForeground = false;
     private volatile boolean bridgeAttached = false;
-    private volatile boolean reloadedForBridge = false;
     private volatile String currentRoomName = "Watch Party";
     private volatile boolean currentMicOn = false;
     private volatile boolean currentDeafened = false;
@@ -98,32 +97,7 @@ public class MainActivity extends BridgeActivity {
                 settings.setDomStorageEnabled(true);
                 webView.addJavascriptInterface(new AndroidBackgroundBridge(), "AndroidBackground");
                 bridgeAttached = true;
-
-                // If BridgeActivity already finished loading the cached page before addJavascriptInterface ran,
-                // reload once when progress == 100 and window.AndroidBackground is still missing.
-                webView.postDelayed(() -> verifyBridgeExposed(webView), 1200);
             }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void verifyBridgeExposed(WebView webView) {
-        if (reloadedForBridge || webView == null || isFinishing() || isDestroyed()) return;
-        try {
-            String url = webView.getUrl();
-            if (url == null || !url.startsWith("http") || webView.getProgress() < 100) {
-                webView.postDelayed(() -> verifyBridgeExposed(webView), 1200);
-                return;
-            }
-            webView.evaluateJavascript(
-                "(function(){return typeof window.AndroidBackground==='object'})()",
-                val -> {
-                    if (!"true".equals(val) && !reloadedForBridge) {
-                        reloadedForBridge = true;
-                        webView.reload();
-                    }
-                }
-            );
         } catch (Exception ignored) {
         }
     }

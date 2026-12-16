@@ -42,27 +42,6 @@ function getSilentWavUrl(): string {
   return silentWavUrl;
 }
 
-export function unlockAudioElement(el: HTMLAudioElement | null): Promise<boolean> {
-  if (!el || el.srcObject) return Promise.resolve(false);
-  try {
-    el.src = getSilentWavUrl();
-    el.loop = false;
-    el.muted = true;
-    return el
-      .play()
-      .then(() => {
-        if (!el.srcObject) {
-          el.pause();
-          el.removeAttribute('src');
-        }
-        return true;
-      })
-      .catch(() => false);
-  } catch {
-    return Promise.resolve(false);
-  }
-}
-
 function unlockAndPlayNow() {
   if (!shouldKeepAlive || typeof document === 'undefined') return;
   try {

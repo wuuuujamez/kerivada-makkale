@@ -16,7 +16,6 @@ import {
   X,
 } from 'lucide-react';
 import { MusicAudioShareState, MusicBotState, MusicBotTrack } from '../types/watchParty';
-import { unlockAudioElement } from '../utils/backgroundAudio';
 
 declare global {
   interface Window {
@@ -112,7 +111,6 @@ export default function MusicBotSpace({
   const loadedVideoIdRef = useRef<string>('');
   const suppressEmitRef = useRef(false);
   const remoteMusicAudioRef = useRef<HTMLAudioElement>(null);
-  const musicAudioUnlockedRef = useRef(false);
   const onPlaybackControlRef = useRef(onPlaybackControl);
   onPlaybackControlRef.current = onPlaybackControl;
   const musicBotStateRef = useRef(musicBotState);
@@ -120,43 +118,31 @@ export default function MusicBotSpace({
 
   const currentTrack = musicBotState.currentTrack;
   const isEffectiveMuted = deafened || musicMuted || musicVolume === 0;
+  const isEffectiveMutedRef = useRef(isEffectiveMuted);
+  isEffectiveMutedRef.current = isEffectiveMuted;
+  const musicVolumeRef = useRef(musicVolume);
+  musicVolumeRef.current = musicVolume;
   const isLocalMusicSharer =
     Boolean(localMusicStream) || (musicAudioShare.active && musicAudioShare.sharerId === currentUserId);
 
-  // Pre-unlock Music Bot audio element on first tap & auto-resume in Android background
-  useEffect(() => {
-    const handleUnlock = () => {
-      const el = remoteMusicAudioRef.current;
-      if (!el || musicAudioUnlockedRef.current || el.srcObject) return;
-      unlockAudioElement(el).then((ok) => {
-        if (ok) musicAudioUnlockedRef.current = true;
-      });
-    };
-    window.addEventListener('pointerdown', handleUnlock, { passive: true });
-    window.addEventListener('touchstart', handleUnlock, { passive: true });
-    return () => {
-      window.removeEventListener('pointerdown', handleUnlock);
-      window.removeEventListener('touchstart', handleUnlock);
-    };
-  }, []);
-
-  // Bind shared WebRTC music audio stream to <audio> element
+  // Bind shared WebRTC music audio stream to <audio> element & auto-resume in Android background
   useEffect(() => {
     const el = remoteMusicAudioRef.current;
     if (!el) return;
     if (remoteMusicStream && musicAudioShare.sharerId !== currentUserId) {
-      el.removeAttribute('src');
       el.srcObject = remoteMusicStream;
-      el.volume = Math.max(0, Math.min(1, musicVolume));
-      el.muted = isEffectiveMuted;
-      el.play().catch(() => {});
+      el.volume = Math.max(0, Math.min(1, musicVolumeRef.current));
+      el.muted = isEffectiveMutedRef.current;
+      if (!isEffectiveMutedRef.current) {
+        el.play().catch(() => {});
+      }
     } else {
       el.srcObject = null;
     }
 
     const resumeAudio = () => {
       const audioEl = remoteMusicAudioRef.current;
-      if (!audioEl || !audioEl.srcObject || isEffectiveMuted) return;
+      if (!audioEl || !audioEl.srcObject || isEffectiveMutedRef.current) return;
       if (audioEl.paused) {
         audioEl.play().catch(() => {});
       }
@@ -179,7 +165,7 @@ export default function MusicBotSpace({
       window.removeEventListener('android-keep-alive-resume', handleBackgroundEvent);
       window.removeEventListener('pointerdown', resumeAudio);
     };
-  }, [remoteMusicStream, musicAudioShare.sharerId, currentUserId, musicVolume, isEffectiveMuted]);
+  }, [remoteMusicStream, musicAudioShare.sharerId, currentUserId]);
 
   useEffect(() => {
     const el = remoteMusicAudioRef.current;
