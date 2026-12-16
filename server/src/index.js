@@ -730,13 +730,16 @@ io.on('connection', (socket) => {
     ack?.({ ok: true, musicBotState: room.musicBotState });
   });
 
-  socket.on('music-bot-playback', ({ isPlaying, position, trackIndex }) => {
+  socket.on('music-bot-playback', ({ isPlaying, position, trackIndex, expectedTrackVideoId }) => {
     if (!activeRoomId || !activeUserId) return;
     const room = roomManager.getRoom(activeRoomId);
     if (!room || !room.musicBotState) return;
 
     const now = Date.now();
     const state = room.musicBotState;
+    if (expectedTrackVideoId && state.currentTrack?.videoId !== expectedTrackVideoId) {
+      return;
+    }
     let trackChanged = false;
 
     if (typeof trackIndex === 'number' && Number.isInteger(trackIndex)) {
@@ -766,7 +769,7 @@ io.on('connection', (socket) => {
     const room = roomManager.getRoom(activeRoomId);
     if (!room || !room.musicBotState) return;
     const state = room.musicBotState;
-    if (index < 0 || index >= state.queue.length) return;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= state.queue.length) return;
 
     state.queue.splice(index, 1);
     if (state.queue.length === 0) {

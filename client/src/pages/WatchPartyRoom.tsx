@@ -171,6 +171,7 @@ export default function WatchPartyRoom({
   const [panelMode, setPanelMode] = useState<'closed' | 'chat' | 'participants'>('closed');
   const [streamStageOpen, setStreamStageOpen] = useState(false);
   const autoJoinedCallRef = useRef(false);
+  const hasJoinedRoomRef = useRef(false);
   const [unreadChat, setUnreadChat] = useState(0);
   const [localAudioPrefs, setLocalAudioPrefs] = useState<Record<string, LocalAudioPref>>({});
   const [copiedCode, setCopiedCode] = useState(false);
@@ -210,7 +211,7 @@ export default function WatchPartyRoom({
           setLookupError(data.error || 'Watch party room not found.');
         } else {
           setRoomPreview(data.room);
-          if (data.room.hasPasscode && !navState.passcode && !navState.justCreated) {
+          if (!hasJoinedRoomRef.current && data.room.hasPasscode && !navState.passcode && !navState.justCreated) {
             setEntered(false);
           }
         }
@@ -261,11 +262,15 @@ export default function WatchPartyRoom({
         }) => {
           if (!ack?.ok || !ack.roomState) {
             if (ack?.requiresPasscode || ack?.requiresEmailInvite) {
+              autoJoinedCallRef.current = false;
+              hasJoinedRoomRef.current = false;
               setEntered(false);
             }
             setJoinError(ack?.error || 'Unable to join room.');
             return;
           }
+
+          hasJoinedRoomRef.current = true;
 
           setJoinError('');
           const rs = ack.roomState;

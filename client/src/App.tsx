@@ -65,7 +65,7 @@ export default function App() {
   const navigate = useNavigate();
 
   const roomMatch = location.pathname.match(/^\/room\/([^/]+)/i);
-  const urlRoomId = roomMatch ? decodeURIComponent(roomMatch[1]) : null;
+  const urlRoomId = roomMatch ? decodeURIComponent(roomMatch[1]).toUpperCase() : null;
 
   const [activeRoomId, setActiveRoomId] = useState<string | null>(urlRoomId);
   const [minimized, setMinimized] = useState(false);

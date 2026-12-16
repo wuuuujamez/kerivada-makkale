@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { MusicAudioShareState, MusicBotState, MusicBotTrack } from '../types/watchParty';
+import { unlockAudioElement } from '../utils/backgroundAudio';
 
 declare global {
   interface Window {
@@ -64,7 +65,12 @@ interface MusicBotSpaceProps {
   onPlayTracks: (tracks: MusicBotTrack[], replaceQueue?: boolean) => Promise<{ ok: boolean; error?: string }>;
   onQueueAdd: (tracks: MusicBotTrack[]) => Promise<{ ok: boolean; error?: string }>;
   onQueueRemove: (index: number) => void;
-  onPlaybackControl: (payload: { isPlaying?: boolean; position?: number; trackIndex?: number }) => void;
+  onPlaybackControl: (payload: {
+    isPlaying?: boolean;
+    position?: number;
+    trackIndex?: number;
+    expectedTrackVideoId?: string;
+  }) => void;
   onClearMusic: () => void;
   onStartMusicAudioShare: () => void;
   onStopMusicAudioShare: () => void;
@@ -106,6 +112,7 @@ export default function MusicBotSpace({
   const loadedVideoIdRef = useRef<string>('');
   const suppressEmitRef = useRef(false);
   const remoteMusicAudioRef = useRef<HTMLAudioElement>(null);
+  const musicAudioUnlockedRef = useRef(false);
   const onPlaybackControlRef = useRef(onPlaybackControl);
   onPlaybackControlRef.current = onPlaybackControl;
   const musicBotStateRef = useRef(musicBotState);
@@ -116,24 +123,87 @@ export default function MusicBotSpace({
   const isLocalMusicSharer =
     Boolean(localMusicStream) || (musicAudioShare.active && musicAudioShare.sharerId === currentUserId);
 
+  // Pre-unlock Music Bot audio element on first tap & auto-resume in Android background
+  useEffect(() => {
+    const handleUnlock = () => {
+      const el = remoteMusicAudioRef.current;
+      if (!el || musicAudioUnlockedRef.current || el.srcObject) return;
+      unlockAudioElement(el).then((ok) => {
+        if (ok) musicAudioUnlockedRef.current = true;
+      });
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('touchstart', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('touchstart', handleUnlock);
+    };
+  }, []);
+
   // Bind shared WebRTC music audio stream to <audio> element
   useEffect(() => {
     const el = remoteMusicAudioRef.current;
     if (!el) return;
     if (remoteMusicStream && musicAudioShare.sharerId !== currentUserId) {
+      el.removeAttribute('src');
       el.srcObject = remoteMusicStream;
+      el.volume = Math.max(0, Math.min(1, musicVolume));
+      el.muted = isEffectiveMuted;
       el.play().catch(() => {});
     } else {
       el.srcObject = null;
     }
-  }, [remoteMusicStream, musicAudioShare.sharerId, currentUserId]);
+
+    const resumeAudio = () => {
+      const audioEl = remoteMusicAudioRef.current;
+      if (!audioEl || !audioEl.srcObject || isEffectiveMuted) return;
+      if (audioEl.paused) {
+        audioEl.play().catch(() => {});
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handleBackgroundEvent = () => {
+      resumeAudio();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(resumeAudio, 250);
+    };
+
+    el.addEventListener('pause', resumeAudio);
+    document.addEventListener('visibilitychange', handleBackgroundEvent);
+    window.addEventListener('android-keep-alive-resume', handleBackgroundEvent);
+    window.addEventListener('pointerdown', resumeAudio, { passive: true });
+    return () => {
+      if (timer) clearTimeout(timer);
+      el.removeEventListener('pause', resumeAudio);
+      document.removeEventListener('visibilitychange', handleBackgroundEvent);
+      window.removeEventListener('android-keep-alive-resume', handleBackgroundEvent);
+      window.removeEventListener('pointerdown', resumeAudio);
+    };
+  }, [remoteMusicStream, musicAudioShare.sharerId, currentUserId, musicVolume, isEffectiveMuted]);
 
   useEffect(() => {
     const el = remoteMusicAudioRef.current;
     if (!el) return;
     el.volume = Math.max(0, Math.min(1, musicVolume));
     el.muted = isEffectiveMuted;
+    if (!isEffectiveMuted && el.srcObject && el.paused) {
+      el.play().catch(() => {});
+    }
   }, [musicVolume, isEffectiveMuted]);
+
+  // Clean up YouTube player instance if panel closes with no active music so reopen mounts cleanly
+  const shouldKeepPlayerContainer = open || Boolean(currentTrack) || musicAudioShare.active;
+  useEffect(() => {
+    if (shouldKeepPlayerContainer) return;
+    if (ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.destroy?.();
+      } catch {}
+      ytPlayerRef.current = null;
+    }
+    loadedVideoIdRef.current = '';
+    setPlayerReady(false);
+  }, [shouldKeepPlayerContainer]);
 
   // Initialize hidden YouTube IFrame Player for full-length Music Bot playback
   useEffect(() => {
@@ -210,11 +280,21 @@ export default function MusicBotSpace({
             // 0 = ENDED -> auto-advance queue
             if (e.data === 0) {
               const st = musicBotStateRef.current;
+              const finishedVideoId = st.currentTrack?.videoId;
               const nextIdx = st.currentIndex + 1;
               if (nextIdx < st.queue.length) {
-                onPlaybackControlRef.current({ trackIndex: nextIdx, isPlaying: true, position: 0 });
+                onPlaybackControlRef.current({
+                  trackIndex: nextIdx,
+                  isPlaying: true,
+                  position: 0,
+                  expectedTrackVideoId: finishedVideoId,
+                });
               } else {
-                onPlaybackControlRef.current({ isPlaying: false, position: 0 });
+                onPlaybackControlRef.current({
+                  isPlaying: false,
+                  position: 0,
+                  expectedTrackVideoId: finishedVideoId,
+                });
               }
             }
           },
@@ -249,7 +329,7 @@ export default function MusicBotSpace({
     try {
       const targetPos = Number(musicBotState.position || 0);
       const curPos = Number(player.getCurrentTime?.() || 0);
-      if (musicBotState.isPlaying && !isEffectiveMuted) {
+      if (musicBotState.isPlaying) {
         if (Math.abs(curPos - targetPos) > 2.5) {
           player.seekTo?.(targetPos, true);
         }
@@ -268,7 +348,6 @@ export default function MusicBotSpace({
     musicBotState.updatedAt,
     currentTrack?.videoId,
     playerReady,
-    isEffectiveMuted,
   ]);
 
   // Poll player progress bar every 800ms

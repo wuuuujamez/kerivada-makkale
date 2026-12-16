@@ -503,6 +503,8 @@ export class RoomManager {
           const nextOnline = Array.from(room.participants.values()).find((p) => p.online);
           if (nextOnline) {
             nextOnline.isHost = true;
+            room.hostId = nextOnline.id;
+            room.hostName = nextOnline.name;
             onRemoved(participant, nextOnline);
             return;
           }

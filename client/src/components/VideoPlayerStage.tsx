@@ -277,7 +277,7 @@ export default function VideoPlayerStage({
 
   const isLocalSharer = screenShare.active && screenShare.sharerId === currentUserId;
 
-  // Bind screen-share MediaStream to screen video element
+  // Bind screen-share MediaStream to screen video element & keep audio alive in Android background
   useEffect(() => {
     const el = screenVideoRef.current;
     if (!el) return;
@@ -288,7 +288,22 @@ export default function VideoPlayerStage({
     } else if (!stream) {
       el.srcObject = null;
     }
-  }, [isLocalSharer, localScreenStream, remoteScreenStream, hideLocalScreenPreview, screenShare.active]);
+
+    const resumeScreenOrVideo = () => {
+      const screenEl = screenVideoRef.current;
+      if (screenEl && screenEl.srcObject && screenEl.paused) {
+        screenEl.play().catch(() => {});
+      }
+      const mediaEl = videoRef.current;
+      if (mediaEl && mediaState.isPlaying && mediaEl.paused) {
+        mediaEl.play().catch(() => {});
+      }
+    };
+    window.addEventListener('android-keep-alive-resume', resumeScreenOrVideo);
+    return () => {
+      window.removeEventListener('android-keep-alive-resume', resumeScreenOrVideo);
+    };
+  }, [isLocalSharer, localScreenStream, remoteScreenStream, hideLocalScreenPreview, screenShare.active, mediaState.isPlaying]);
 
   // Volume sync on shared screen video (uses unified overall stream volume)
   useEffect(() => {
@@ -366,6 +381,10 @@ export default function VideoPlayerStage({
     } else {
       setSyncBadge({ label: 'Synced', ok: true });
     }
+
+    const effectiveMuted = muted || deafened;
+    video.volume = volume;
+    video.muted = effectiveMuted;
 
     if (mediaState.isPlaying) {
       video.play().catch(() => {
@@ -445,6 +464,13 @@ export default function VideoPlayerStage({
         },
         events: {
           onReady: (event: any) => {
+            const effectiveMuted = muted || deafened;
+            if (typeof event.target.setVolume === 'function') {
+              event.target.setVolume(Math.round(volume * 100));
+            }
+            if (effectiveMuted) event.target.mute?.();
+            else event.target.unMute?.();
+
             const targetTime = getExpectedPlaybackTime();
             if (targetTime > 1) {
               event.target.seekTo(targetTime, true);
@@ -475,7 +501,7 @@ export default function VideoPlayerStage({
     return () => {
       cancelled = true;
     };
-  }, [mediaState.sourceType, mediaState.videoId]);
+  }, [mediaState.sourceType, mediaState.videoId, adBlockerEnabled]);
 
   // Sync YouTube player state when mediaState updates
   useEffect(() => {

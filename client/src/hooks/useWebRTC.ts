@@ -204,7 +204,11 @@ export function useWebRTC({
       if (!socket) return;
       try {
         makingOfferRef.current.set(remoteSocketId, true);
-        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+        const offer = await pc.createOffer({
+          ...(iceRestart ? { iceRestart: true } : {}),
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
         if (pc.signalingState !== 'stable') return;
         await pc.setLocalDescription(offer);
         applySenderBitrateCaps(pc);
@@ -262,10 +266,36 @@ export function useWebRTC({
             }
           };
         } else {
-          setRemoteCameraStreams((prev) => ({
-            ...prev,
-            [remoteSocketId]: new MediaStream(stream.getTracks()),
-          }));
+          const track = event.track;
+          setRemoteCameraStreams((prev) => {
+            const existing = prev[remoteSocketId];
+            const keptTracks = existing
+              ? existing.getTracks().filter((t) => t.readyState !== 'ended' && t.id !== track.id && t.kind !== track.kind)
+              : [];
+            if (track.readyState !== 'ended') {
+              keptTracks.push(track);
+            }
+            return {
+              ...prev,
+              [remoteSocketId]: new MediaStream(keptTracks),
+            };
+          });
+          track.onended = () => {
+            setRemoteCameraStreams((prev) => {
+              const existing = prev[remoteSocketId];
+              if (!existing) return prev;
+              const live = existing.getTracks().filter((t) => t.readyState !== 'ended' && t.id !== track.id);
+              return { ...prev, [remoteSocketId]: new MediaStream(live) };
+            });
+          };
+          stream.onremovetrack = (ev) => {
+            setRemoteCameraStreams((prev) => {
+              const existing = prev[remoteSocketId];
+              if (!existing) return prev;
+              const live = existing.getTracks().filter((t) => t.readyState !== 'ended' && t.id !== ev.track.id);
+              return { ...prev, [remoteSocketId]: new MediaStream(live) };
+            });
+          };
         }
       };
 
@@ -390,6 +420,7 @@ export function useWebRTC({
         pendingIceRef.current.delete(fromSocketId);
 
         syncTracksToPeer(pc);
+        applySenderBitrateCaps(pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
 
@@ -503,6 +534,21 @@ export function useWebRTC({
     getLocalStreamMeta,
     onSystemToast,
   ]);
+
+  // Re-sync inCall status after brief socket reconnect (within 30s server grace window)
+  useEffect(() => {
+    if (!socket || !inCall) return;
+    const self = participants.find((p) => p.id === selfUserId);
+    if (self && self.online && self.socketId === socket.id && !self.inCall) {
+      socket.emit('call-join', { micOn, camOn });
+      const targetSockets = participants
+        .filter((p) => p.online && p.inCall && p.socketId !== socket.id)
+        .map((p) => p.socketId);
+      if (targetSockets.length > 0) {
+        renegotiateAllPeers(targetSockets);
+      }
+    }
+  }, [socket, inCall, micOn, camOn, participants, selfUserId, renegotiateAllPeers]);
 
   // If local user is sharing screen or music audio and a new participant joins, offer stream to them
   useEffect(() => {
@@ -673,10 +719,11 @@ export function useWebRTC({
         setAiNoiseActive(pipeline.isAiActive);
 
         const processedTrack = pipeline.processedStream.getAudioTracks()[0] || rawTrack;
-        const existingVideoTracks = localMediaRef.current ? localMediaRef.current.getVideoTracks() : [];
-        const updated = new MediaStream([processedTrack, ...existingVideoTracks]);
-        localMediaRef.current = updated;
-        setLocalMediaStream(updated);
+        const streamTarget = localMediaRef.current || new MediaStream();
+        streamTarget.getAudioTracks().forEach((t) => streamTarget.removeTrack(t));
+        streamTarget.addTrack(processedTrack);
+        localMediaRef.current = streamTarget;
+        setLocalMediaStream(new MediaStream(streamTarget.getTracks()));
 
         if (deafenedRef.current) setDeafened(false);
         setMicOn(true);
@@ -711,9 +758,7 @@ export function useWebRTC({
         t.stop();
         stream.removeTrack(t);
       });
-      const updated = new MediaStream(stream.getTracks());
-      localMediaRef.current = updated;
-      setLocalMediaStream(updated);
+      setLocalMediaStream(new MediaStream(stream.getTracks()));
     }
     if (rawMediaRef.current) {
       rawMediaRef.current.getVideoTracks().forEach((t) => {
@@ -742,10 +787,14 @@ export function useWebRTC({
       if (rawMediaRef.current) {
         rawMediaRef.current.addTrack(track);
       }
-      const existingTracks = localMediaRef.current ? localMediaRef.current.getTracks() : [];
-      const updated = new MediaStream([...existingTracks, track]);
-      localMediaRef.current = updated;
-      setLocalMediaStream(updated);
+      const streamTarget = localMediaRef.current || new MediaStream();
+      streamTarget.getVideoTracks().forEach((t) => {
+        t.stop();
+        streamTarget.removeTrack(t);
+      });
+      streamTarget.addTrack(track);
+      localMediaRef.current = streamTarget;
+      setLocalMediaStream(new MediaStream(streamTarget.getTracks()));
       setCamOn(true);
       setPermissionNotice(null);
 
@@ -824,6 +873,9 @@ export function useWebRTC({
 
   const toggleCam = useCallback(async () => {
     startBackgroundAudioKeepAlive();
+    try {
+      (window as any).AndroidBackground?.ensureAudioPermissions?.();
+    } catch {}
     if (!inCallRef.current) {
       await joinCall({ startMuted: true });
       const enabled = await enableCameraHardware();
@@ -946,7 +998,18 @@ export function useWebRTC({
       })
       .filter(Boolean) as Array<{ userId: string; analyser: AnalyserNode; data: Uint8Array<ArrayBuffer> }>;
 
+    const resumeCtx = () => {
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', resumeCtx, { passive: true });
+    window.addEventListener('android-keep-alive-resume', resumeCtx);
+
     const timer = setInterval(() => {
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
       const speaking = new Set<string>();
       for (const item of analysers) {
         item.analyser.getByteFrequencyData(item.data);
@@ -962,6 +1025,8 @@ export function useWebRTC({
 
     return () => {
       clearInterval(timer);
+      window.removeEventListener('pointerdown', resumeCtx);
+      window.removeEventListener('android-keep-alive-resume', resumeCtx);
       ctx?.close().catch(() => { });
     };
   }, [localMediaStream, remoteCameraStreams, micOn, selfUserId]);
@@ -1091,8 +1156,21 @@ export function useWebRTC({
         });
       }
     };
+    const handleKeepAliveWake = () => {
+      if (inCall) {
+        startBackgroundAudioKeepAlive();
+      }
+      noisePipelineRef.current?.resume();
+      pcsRef.current.forEach((pc, sid) => {
+        if (pc.iceConnectionState === 'failed') {
+          pc.restartIce();
+          sendOfferToPeer(sid, pc, true);
+        }
+      });
+    };
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('android-call-action', handleAndroidCallAction);
+    window.addEventListener('android-keep-alive-resume', handleKeepAliveWake);
 
     // Heartbeat while in call so mobile OS doesn't suspend WebAudio / Mic in background
     const keepAliveInterval = inCall
@@ -1106,6 +1184,7 @@ export function useWebRTC({
       if (keepAliveInterval) clearInterval(keepAliveInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('android-call-action', handleAndroidCallAction);
+      window.removeEventListener('android-keep-alive-resume', handleKeepAliveWake);
       if (!inCall) {
         stopBackgroundAudioKeepAlive();
         updateBackgroundMediaSession({ active: false, roomName: label, micOn: false });
@@ -1117,6 +1196,7 @@ export function useWebRTC({
   useEffect(() => {
     return () => {
       stopBackgroundAudioKeepAlive();
+      updateBackgroundMediaSession({ active: false, roomName: '', micOn: false });
       noisePipelineRef.current?.destroy();
       rawMediaRef.current?.getTracks().forEach((t) => t.stop());
       localMediaRef.current?.getTracks().forEach((t) => t.stop());

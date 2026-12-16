@@ -20,6 +20,7 @@ import { LocalAudioPref, Participant } from '../types/watchParty';
 import { CallStatus } from '../hooks/useWebRTC';
 import Avatar from './Avatar';
 import VolumeHoverSlider from './VolumeHoverSlider';
+import { unlockAudioElement } from '../utils/backgroundAudio';
 
 const QUICK_REACTIONS = ['⚽', '🔥', '👏', '😱', '🏆', '🎉'];
 
@@ -50,9 +51,28 @@ function VideoTile({
 }: VideoTileProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const audioUnlockedRef = useRef(false);
 
   const hasVideo = Boolean(stream && participant.camOn && stream.getVideoTracks().some((t) => t.enabled));
   const isLocallyMuted = deafened || localAudioPref.muted || localAudioPref.volume === 0;
+
+  // Prime remote audio element on first user gesture so background tracks auto-play without NotAllowedError
+  useEffect(() => {
+    if (isSelf) return;
+    const handleUnlock = () => {
+      const audioEl = audioRef.current;
+      if (!audioEl || audioUnlockedRef.current || audioEl.srcObject) return;
+      unlockAudioElement(audioEl).then((ok) => {
+        if (ok) audioUnlockedRef.current = true;
+      });
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('touchstart', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('touchstart', handleUnlock);
+    };
+  }, [isSelf]);
 
   // Dedicated audio element for remote participants — never unmounted or resized when camera turns off
   useEffect(() => {
@@ -66,7 +86,10 @@ function VideoTile({
 
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length > 0) {
+      audioEl.removeAttribute('src');
       audioEl.srcObject = new MediaStream(audioTracks);
+      audioEl.volume = Math.max(0, Math.min(1, localAudioPref.volume));
+      audioEl.muted = isLocallyMuted;
       audioEl.play().catch(() => {});
     } else {
       audioEl.srcObject = null;
@@ -75,34 +98,47 @@ function VideoTile({
     const handleAddTrack = () => {
       const tracks = stream.getAudioTracks();
       if (tracks.length > 0 && audioRef.current) {
+        audioRef.current.removeAttribute('src');
         audioRef.current.srcObject = new MediaStream(tracks);
+        audioRef.current.volume = Math.max(0, Math.min(1, localAudioPref.volume));
+        audioRef.current.muted = isLocallyMuted;
         audioRef.current.play().catch(() => {});
       }
     };
 
-    const handleVisibility = () => {
-      if (audioRef.current && audioRef.current.paused && stream.getAudioTracks().length > 0) {
-        audioRef.current.play().catch(() => {});
+    const resumeAudioIfNeeded = () => {
+      const el = audioRef.current;
+      if (!el || isLocallyMuted || stream.getAudioTracks().length === 0) return;
+      if (el.paused) {
+        el.play().catch(() => {});
       }
+    };
+
+    let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleVisibility = () => {
+      resumeAudioIfNeeded();
+      if (visibilityTimer) clearTimeout(visibilityTimer);
+      visibilityTimer = setTimeout(resumeAudioIfNeeded, 250);
     };
 
     const handleAudioPause = () => {
-      if (audioRef.current && stream.getAudioTracks().length > 0 && !isLocallyMuted) {
-        audioRef.current.play().catch(() => {});
-      }
+      resumeAudioIfNeeded();
     };
 
     stream.addEventListener('addtrack', handleAddTrack);
     document.addEventListener('visibilitychange', handleVisibility);
     audioEl.addEventListener('pause', handleAudioPause);
-    window.addEventListener('pointerdown', handleVisibility, { passive: true });
+    window.addEventListener('pointerdown', resumeAudioIfNeeded, { passive: true });
+    window.addEventListener('android-keep-alive-resume', handleVisibility);
     return () => {
+      if (visibilityTimer) clearTimeout(visibilityTimer);
       stream.removeEventListener('addtrack', handleAddTrack);
       document.removeEventListener('visibilitychange', handleVisibility);
       audioEl.removeEventListener('pause', handleAudioPause);
-      window.removeEventListener('pointerdown', handleVisibility);
+      window.removeEventListener('pointerdown', resumeAudioIfNeeded);
+      window.removeEventListener('android-keep-alive-resume', handleVisibility);
     };
-  }, [stream, isSelf, participant.micOn]);
+  }, [stream, isSelf, participant.micOn, isLocallyMuted, localAudioPref.volume]);
 
   // Apply per-user local volume and local mute without touching srcObject
   useEffect(() => {
@@ -110,6 +146,9 @@ function VideoTile({
     if (!audioEl || isSelf) return;
     audioEl.volume = Math.max(0, Math.min(1, localAudioPref.volume));
     audioEl.muted = isLocallyMuted;
+    if (!isLocallyMuted && audioEl.srcObject && audioEl.paused) {
+      audioEl.play().catch(() => {});
+    }
   }, [isSelf, localAudioPref.volume, isLocallyMuted]);
 
   // Dedicated muted video element (only renders video)

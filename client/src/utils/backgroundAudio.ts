@@ -5,6 +5,7 @@ let keepAliveAudio: HTMLAudioElement | null = null;
 let keepAliveCtx: AudioContext | null = null;
 let gestureBound = false;
 let shouldKeepAlive = false;
+let keepAlivePauseTimer: ReturnType<typeof setTimeout> | null = null;
 
 function getSilentWavUrl(): string {
   if (silentWavUrl) return silentWavUrl;
@@ -41,6 +42,27 @@ function getSilentWavUrl(): string {
   return silentWavUrl;
 }
 
+export function unlockAudioElement(el: HTMLAudioElement | null): Promise<boolean> {
+  if (!el || el.srcObject) return Promise.resolve(false);
+  try {
+    el.src = getSilentWavUrl();
+    el.loop = false;
+    el.muted = true;
+    return el
+      .play()
+      .then(() => {
+        if (!el.srcObject) {
+          el.pause();
+          el.removeAttribute('src');
+        }
+        return true;
+      })
+      .catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 function unlockAndPlayNow() {
   if (!shouldKeepAlive || typeof document === 'undefined') return;
   try {
@@ -52,6 +74,16 @@ function unlockAndPlayNow() {
       keepAliveAudio.setAttribute('playsinline', 'true');
       keepAliveAudio.setAttribute('webkit-playsinline', 'true');
       keepAliveAudio.style.display = 'none';
+      keepAliveAudio.addEventListener('pause', () => {
+        if (!shouldKeepAlive || !keepAliveAudio) return;
+        keepAliveAudio.play().catch(() => {});
+        if (keepAlivePauseTimer) clearTimeout(keepAlivePauseTimer);
+        keepAlivePauseTimer = setTimeout(() => {
+          if (shouldKeepAlive && keepAliveAudio?.paused) {
+            keepAliveAudio.play().catch(() => {});
+          }
+        }, 250);
+      });
       document.body.appendChild(keepAliveAudio);
     }
     if (keepAliveAudio.paused) {
@@ -62,6 +94,11 @@ function unlockAndPlayNow() {
     if (AudioCtx) {
       if (!keepAliveCtx) {
         keepAliveCtx = new AudioCtx();
+        keepAliveCtx.addEventListener('statechange', () => {
+          if (shouldKeepAlive && keepAliveCtx && keepAliveCtx.state === 'suspended') {
+            keepAliveCtx.resume().catch(() => {});
+          }
+        });
         const osc = keepAliveCtx.createOscillator();
         const gain = keepAliveCtx.createGain();
         gain.gain.value = 0.00001;
@@ -84,6 +121,15 @@ function onUserGesture() {
   }
 }
 
+function onAndroidKeepAliveResume() {
+  if (shouldKeepAlive) {
+    unlockAndPlayNow();
+    setTimeout(() => {
+      if (shouldKeepAlive) unlockAndPlayNow();
+    }, 250);
+  }
+}
+
 export function startBackgroundAudioKeepAlive(): void {
   shouldKeepAlive = true;
   try {
@@ -94,6 +140,8 @@ export function startBackgroundAudioKeepAlive(): void {
     window.addEventListener('pointerdown', onUserGesture, { passive: true });
     window.addEventListener('touchstart', onUserGesture, { passive: true });
     window.addEventListener('keydown', onUserGesture, { passive: true });
+    window.addEventListener('android-keep-alive-resume', onAndroidKeepAliveResume);
+    document.addEventListener('visibilitychange', onAndroidKeepAliveResume);
   }
   unlockAndPlayNow();
 }
@@ -198,6 +246,9 @@ export function updateBackgroundMediaSession({
     try {
       navigator.mediaSession.playbackState = 'none';
       navigator.mediaSession.metadata = null;
+      navigator.mediaSession.setActionHandler('play', null);
+      navigator.mediaSession.setActionHandler('pause', null);
+      navigator.mediaSession.setActionHandler('stop', null);
     } catch {}
     return;
   }
@@ -208,7 +259,10 @@ export function updateBackgroundMediaSession({
         title: `Voice Connected • ${roomName || 'Watch Party'}`,
         artist: deafened ? 'Deafened' : micOn ? 'Mic ON • Speaker Active' : 'Mic Muted • Speaker Active',
         album: 'kerivada makkale',
-        artwork: [{ src: '/app-logo.jpg', sizes: '512x512', type: 'image/jpeg' }],
+        artwork: [
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/app-logo.jpg', sizes: '768x1024', type: 'image/jpeg' },
+        ],
       });
     }
     navigator.mediaSession.playbackState = 'playing';

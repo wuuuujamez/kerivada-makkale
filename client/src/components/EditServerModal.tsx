@@ -13,6 +13,7 @@ export default function EditServerModal({ server, onClose, onSaved }: EditServer
   const [name, setName] = useState('');
   const [privacy, setPrivacy] = useState<'private' | 'public' | 'invited'>('invited');
   const [invitedEmailsText, setInvitedEmailsText] = useState('');
+  const [invitedEmailsDirty, setInvitedEmailsDirty] = useState(false);
   const [allowAddedMembersAsHost, setAllowAddedMembersAsHost] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -22,6 +23,7 @@ export default function EditServerModal({ server, onClose, onSaved }: EditServer
       setName(server.name || '');
       setPrivacy(server.privacy || 'invited');
       setInvitedEmailsText((server.invitedEmails || []).join(', '));
+      setInvitedEmailsDirty(false);
       setAllowAddedMembersAsHost(server.allowAddedMembersAsHost ?? true);
       setError('');
     }
@@ -48,7 +50,9 @@ export default function EditServerModal({ server, onClose, onSaved }: EditServer
           email: getSavedEmail(),
           name: name.trim(),
           privacy,
-          invitedEmails: invitedEmailsText,
+          ...(Array.isArray(server.invitedEmails) || invitedEmailsDirty
+            ? { invitedEmails: invitedEmailsText }
+            : {}),
           allowAddedMembersAsHost,
         }),
       });
@@ -131,7 +135,10 @@ export default function EditServerModal({ server, onClose, onSaved }: EditServer
             <textarea
               rows={2}
               value={invitedEmailsText}
-              onChange={(e) => setInvitedEmailsText(e.target.value)}
+              onChange={(e) => {
+                setInvitedEmailsText(e.target.value);
+                setInvitedEmailsDirty(true);
+              }}
               placeholder="friend1@gmail.com, friend2@gmail.com"
               className="w-full rounded-lg bg-[#1e1f22] px-3.5 py-2 text-xs text-white placeholder-[#949ba4] outline-none focus:ring-2 focus:ring-[#5865f2]"
             />
